@@ -1,6 +1,8 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–5 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§16](#16-phase-5-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
+> Status: **Phases 0–6 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08).
+>
+> **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
 ---
 
@@ -455,6 +457,82 @@ All the original open questions are answered (decisions #1–#24). New, smaller 
 - A deleted node stays drawn, without a "deleted" mark.
 - Lists that are rebuilt with new nodes keep growing to the right, because positions are never reused.
 - `Node` with `random`/`child` pointers comes with Phase 11's custom structs; trees (`left`/`right`) come in Phase 6.
+
+## 17. Phase 6 status (2026-12-08)
+
+**Built:** binary trees and the call stack panel.
+
+- **Tree nodes** (`val` + `left` + `right`, LeetCode's `TreeNode` or the user's own) join the same heap model as list nodes. A returned tree prints in LeetCode's level order, with trailing nulls dropped.
+- **Inputs:** `root = [3,9,20,null,null,15,7]` builds a real tree. For a later `TreeNode*` parameter given as a number (LCA's `p = 5, q = 1`), the harness finds the node with that value in the first tree. In that case a returned `TreeNode*` prints as the node's value, as LeetCode does.
+- **Tree view:** laid out **again each step** (in-order position for x, depth for y), so when Invert swaps children, **subtrees slide** to their new side and edges morph. Highlights:
+  - **current node:** pointed at by the innermost call's pointers
+  - **recursion path:** pointed at by outer calls, dashed
+  - **visited:** pointed at by the innermost call at any earlier step, tinted
+  - pointer variables as labels, null ones at a `∅` slot
+- **Pointers split by kind:** list pointers go to the list view and tree pointers to the tree view. A null pointer is classified by its type.
+- **Containers of node pointers** (the BFS `queue<TreeNode*>`) show node values (`→9`) through a heap context.
+- **Call stack panel:** a breadcrumb of active calls with their first arguments (`maxDepth(root→20)`). **Only the innermost call is expanded**; outer calls are one-line rows that open on click. This also fixes the Phase 3 gap where deep recursion (Number of Islands) repeated the whole grid in every frame.
+- **Acceptance:** Maximum Depth, Invert Binary Tree, Level Order Traversal, Validate BST, Lowest Common Ancestor. All 42 samples pass, and the panel was checked in headless Chrome.
+- **Starter example:** Invert Binary Tree.
+
+**Known gaps:**
+- Layout is in-order spacing, not Reingold–Tilford, so wide trees get wide (fine for LeetCode sizes).
+- "Visited" means "the innermost call pointed at it", which fits recursion; an iterative traversal using an explicit stack shows visits only through its pointer variables.
+- A tree built bottom-up (Build Tree from Preorder/Inorder) appears as separate small trees until they're linked.
+
+## 18. Known gaps backlog (living list)
+
+Every limitation found so far, in one place, so nothing depends on chat history. **Status:** 🔴 open · 🟡 planned for a specific phase · ✅ resolved (kept for history). **From:** the phase in which it was found.
+
+### Phase checklist (done at the end of every phase)
+1. Acceptance samples in `samples/` pass with `npm run try` (all older ones too).
+2. The panel was checked in headless Chrome (`dev/preview.html?autorun&speed=off&step=N`).
+3. **Starter example** (`DEFAULT_*` in `webview/index.tsx`) replaced with one that shows the new phase, and verified.
+4. README updated. Phase status section added here.
+5. **New gaps added to this backlog**, and fixed ones marked ✅.
+6. Committed only after Harsh has tested and says so.
+
+### Open
+| # | Gap | From | Status / plan |
+|---|---|---|---|
+| G1 | No AI features yet (narrator, error explainer, Find my bug, edge cases) | Plan | 🟡 AI track §9.2 (AI-0 → AI-3) |
+| G2 | `switch` bodies with declarations, `goto`, and macros are only lightly instrumented | POC | 🔴 open |
+| G3 | Answers accepted "in any order" (Group Anagrams with `unordered_map`, Subsets, Permutations) can show ❌ for a correct answer, because the comparison is exact | P2 | 🔴 open: needs an "any order" toggle or per-problem comparison |
+| G4 | Maps don't highlight the key being *looked up* (`count`/`find`/`[]` reads) | P2 | 🟡 Phase 8 (read tracking) |
+| G5 | Grids/arrays approximate "cells being read" with cursors; no real read tracking | P3 | 🟡 Phase 8 (read tracking for DP dependency arrows) |
+| G6 | `pair` is shown as two plain cells | P2 | 🔴 open (small) |
+| G7 | Windows are inclusive `[l, r]`; a half-open `[l, r)` window is shaded one cell too wide | P3 | 🔴 open: could infer from `r - l` vs `r - l + 1`, or `// @viz window` |
+| G8 | 3D+ containers are shown as text | P3 | 🔴 open |
+| G9 | Swaps in arrays flash both cells instead of animating the values moving past each other | P1 | 🔴 open |
+| G10 | Queue/deque diff is a heuristic: with repeated values, an ambiguous step can animate the removal at the wrong end | P4 | 🔴 open |
+| G11 | Design problems: steps exist only inside method calls, so nothing is shown between operations, and the current operation isn't labeled | P4 | 🔴 open |
+| G12 | Out-of-class method definitions (`int Foo::bar() {…}`) get no member watches | P4 | 🔴 open |
+| G13 | `priority_queue` is drawn as its heap array | P4 | 🟡 Phase 9 (heap tree view) |
+| G14 | Only the innermost frame's pointers get labels in the list view (recursive list solutions) | P5 | 🔴 open |
+| G15 | A deleted node stays drawn with no "deleted" mark (`delete` is a no-op during runs) | P5 | 🔴 open: could record deleted addresses in the runtime |
+| G16 | Lists rebuilt with new nodes keep growing to the right (positions are never reused) | P5 | 🔴 open |
+| G17 | Merge-style problems: arrows between rows cross and get busy | P5 | 🔴 open: smarter row ordering |
+| G18 | Nodes that are static/global, or live inside a container (`vector<ListNode> pool`), aren't followed (the readable-pointer check only accepts stack + heap-block starts) | P5 | 🔴 open |
+| G19 | LeetCode's `pos` for cycles works with `name = value` input only, not one-value-per-line | P5 | 🔴 open (small) |
+| G20 | `Node` with `random`/`child`/`neighbors` pointers isn't drawn | P5 | 🟡 Phase 10 (graphs) / Phase 11 (custom structs) |
+| G21 | Tree layout uses in-order spacing (wide trees get wide), not Reingold–Tilford | P6 | 🔴 open (fine at LeetCode sizes) |
+| G22 | "Visited" tree nodes = those the innermost call pointed at, so iterative traversals with an explicit stack show only what their pointer variables touched | P6 | 🔴 open |
+| G23 | A tree built bottom-up (Build Tree from Preorder/Inorder) shows as separate small trees until linked | P6 | 🔴 open |
+| G24 | No step shows a function's **return value** | POC | 🟡 Phase 7 (recursion tree with return values) |
+| G25 | Uninitialized non-pointer locals show garbage values (reading them is UB anyway) | POC | 🔴 open: could mark "uninitialized" until first assignment |
+| G26 | Open questions in §11 (dry-run table, hidden-reference consent, Find-my-bug accuracy target, default animation speed) | Plan | 🔴 open: decide when AI / debugging aids start |
+
+### Resolved
+| # | Gap | From | Fixed in |
+|---|---|---|---|
+| R1 | `ListNode`/`TreeNode` inputs not supported | POC | ✅ P5 / P6 |
+| R2 | Maps, sets, 2D grids shown only as text | POC | ✅ P2 / P3 |
+| R3 | Out-of-bounds index drawn red even at a normal loop exit | P3 | ✅ P3 (red only on the crash step) |
+| R4 | `int n = arr.size()` drawn as a stray pointer past the end | P4 | ✅ P4 |
+| R5 | Deep recursion repeated the whole grid in every frame | P3 | ✅ P6 (collapsible outer frames + call-stack breadcrumb) |
+| R6 | Panel's starter example stayed on an old phase, so a new phase looked unloaded | P3 | ✅ starter example updated every phase (checklist item 3) |
+| R7 | Binary search showed only `mid` (not `lo`/`hi`) | P1 | ✅ P3 (pointers linked via `arr.size()` + window pairs) |
+| R8 | A pointer to a deleted node could crash the visualizer | P5 | ✅ P5 (no-op `delete` + readable-pointer check) |
 ---
 
 ## Q&A notes

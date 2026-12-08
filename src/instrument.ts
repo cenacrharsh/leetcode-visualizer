@@ -292,6 +292,7 @@ export interface Param {
 }
 
 const isListParam = (p: Param) => p.pointer && p.type === 'ListNode';
+const isTreeParam = (p: Param) => p.pointer && p.type === 'TreeNode';
 
 /** LeetCode's cycle problems give `pos = k` (the node the tail links back to) next to the list. */
 const withPos = (params: Param[]): Param[] =>
@@ -488,10 +489,18 @@ function toCpp(v: Json, type: string, what: string): string {
   throw new UserError('input', `Input type \`${type}\` is not supported yet (parameter \`${what}\`).`);
 }
 
+/** A tree in LeetCode's level order ([3,9,20,null,null,15,7]) as a C++ initializer; null → LLONG_MIN. */
+function treeInit(v: Json, what: string): string {
+  if (!Array.isArray(v) || !v.every((x) => x === null || (typeof x === 'number' && Number.isInteger(x)))) {
+    throw new UserError('input', `\`${what}\` should be a tree in level order, like [3,9,20,null,null,15,7].`);
+  }
+  return `{${v.map((x) => (x === null ? 'LLONG_MIN' : String(x))).join(',')}}`;
+}
+
 /** main(): runs test case `argv[1]` (one process per case, so each gets its own trace). */
 function harness(method: MethodInfo, cases: TestCase[]): string {
-  const ptr = method.params.find((p) => p.pointer && !isListParam(p));
-  if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet. TreeNode inputs come in Phase 6.`);
+  const ptr = method.params.find((p) => p.pointer && !isListParam(p) && !isTreeParam(p));
+  if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet.`);
   const call = `viz_sol.${method.name}(${method.params.map((_, i) => `viz_a${i}`).join(', ')})`;
   const lines: string[] = [];
   if (method.params.some(isListParam)) {
@@ -505,16 +514,44 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
       '}',
     );
   }
+  if (method.params.some(isTreeParam)) {
+    // level order with nulls → a real TreeNode tree; viz_find: LeetCode's `p = 5` means "the node with value 5"
+    lines.push(
+      'static TreeNode* viz_tree(const std::vector<long long>& v) {',
+      '  if (v.empty() || v[0] == LLONG_MIN) return nullptr;',
+      '  TreeNode* root = new TreeNode((int)v[0]); std::queue<TreeNode*> q; q.push(root); size_t i = 1;',
+      '  while (!q.empty() && i < v.size()) {',
+      '    TreeNode* n = q.front(); q.pop();',
+      '    if (i < v.size() && v[i] != LLONG_MIN) { n->left = new TreeNode((int)v[i]); q.push(n->left); } i++;',
+      '    if (i < v.size() && v[i] != LLONG_MIN) { n->right = new TreeNode((int)v[i]); q.push(n->right); } i++;',
+      '  }',
+      '  return root;',
+      '}',
+      'static TreeNode* viz_find(TreeNode* n, int val) {',
+      '  if (!n || n->val == val) return n;',
+      '  TreeNode* l = viz_find(n->left, val);',
+      '  return l ? l : viz_find(n->right, val);',
+      '}',
+    );
+  }
   lines.push('int main(int argc, char** argv) {', '  viz::begin();', '  switch (argc > 1 ? std::atoi(argv[1]) : 0) {');
   cases.forEach((c, k) => {
     lines.push(`  case ${k}: {`);
     const pos = typeof c.args[method.params.length] === 'number' ? c.args[method.params.length] : -1; // `pos = k`, if given
     let cyclePlaced = false;
+    let firstTree = -1; // the parameter that holds the tree; numbers for later TreeNode* params are nodes in it
+    let nodeRefs = false;
     inCase(k, cases.length, () =>
       method.params.forEach((p, i) => {
         if (isListParam(p)) {
           lines.push(`    ListNode* viz_a${i} = viz_list(${toCpp(c.args[i], 'vector<int>', p.name)}, ${cyclePlaced ? -1 : pos});`);
           cyclePlaced = true;
+        } else if (isTreeParam(p) && typeof c.args[i] === 'number' && firstTree >= 0) {
+          lines.push(`    TreeNode* viz_a${i} = viz_find(viz_a${firstTree}, ${c.args[i]});`);
+          nodeRefs = true;
+        } else if (isTreeParam(p)) {
+          lines.push(`    TreeNode* viz_a${i} = viz_tree(${treeInit(c.args[i], p.name)});`);
+          if (firstTree < 0) firstTree = i;
         } else {
           lines.push(`    ${p.type} viz_a${i} = ${toCpp(c.args[i], p.type, p.name)};`);
         }
@@ -524,6 +561,9 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
     if (method.returnType === 'void') {
       lines.push(`    ${call};`);
       if (method.params.length) lines.push('    viz::result(viz_a0);'); // in-place problems: LeetCode checks the first argument
+    } else if (nodeRefs && method.returnType === 'TreeNode*') {
+      // e.g. Lowest Common Ancestor: LeetCode prints the returned node's value
+      lines.push(`    auto viz_r = ${call};`, '    if (viz_r) viz::result(viz_r->val); else viz::result(nullptr);');
     } else {
       lines.push(`    auto viz_r = ${call};`, '    viz::result(viz_r);');
     }

@@ -71,12 +71,18 @@ template <class A, class B> struct IsPair<std::pair<A, B>> : std::true_type {};
 template <class T> void ser(FILE* f, const T& v);
 
 // ---------- linked nodes (heap model) ----------
-// Any struct with `val` and `next` is a list node: ListNode, or the user's own. A pointer to one is written
-// as {"$ptr": "0x..."}, and every step also writes the nodes reachable from the watched variables ("heap").
+// A struct with `val` + `next` is a list node, one with `val` + `left` + `right` a tree node: LeetCode's
+// ListNode / TreeNode or the user's own. A pointer to one is written as {"$ptr": "0x..."}, and every step
+// also writes the nodes reachable from the watched variables ("heap").
 template <class T, class = void> struct IsListNode : std::false_type {};
 template <class T>
 struct IsListNode<T, std::void_t<decltype(std::declval<T&>().val), decltype(std::declval<T&>().next)>> : std::true_type {};
-template <class P> constexpr bool kNodePtr = std::is_pointer_v<P> && IsListNode<std::remove_cv_t<std::remove_pointer_t<P>>>::value;
+template <class T, class = void> struct IsTreeNode : std::false_type {};
+template <class T>
+struct IsTreeNode<T, std::void_t<decltype(std::declval<T&>().val), decltype(std::declval<T&>().left), decltype(std::declval<T&>().right)>>
+    : std::true_type {};
+template <class T> constexpr bool kIsNode = IsListNode<T>::value || IsTreeNode<T>::value;
+template <class P> constexpr bool kNodePtr = std::is_pointer_v<P> && kIsNode<std::remove_cv_t<std::remove_pointer_t<P>>>;
 
 struct HeapRef {
   const void* p;
@@ -98,8 +104,11 @@ template <class N> void printNode(FILE* f, const void* p) {
   const N* n = static_cast<const N*>(p);
   fputs("{\"val\":", f);
   ser(f, n->val);
-  fputs(",\"next\":", f);
-  ser(f, n->next);
+  if constexpr (IsListNode<N>::value) { fputs(",\"next\":", f); ser(f, n->next); }
+  if constexpr (IsTreeNode<N>::value) {
+    fputs(",\"left\":", f); ser(f, n->left);
+    fputs(",\"right\":", f); ser(f, n->right);
+  }
   fputc('}', f);
 }
 
@@ -125,7 +134,9 @@ template <class It> void serRange(FILE* f, It b, It e) {
 
 template <class T> void ser(FILE* f, const T& v) {
   using D = std::decay_t<T>;
-  if constexpr (std::is_same_v<D, bool>) {
+  if constexpr (std::is_null_pointer_v<D>) {
+    fputs("null", f);
+  } else if constexpr (std::is_same_v<D, bool>) {
     fputs(v ? "true" : "false", f);
   } else if constexpr (std::is_same_v<D, char>) {
     serString(f, std::string(1, v));
@@ -143,7 +154,7 @@ template <class T> void ser(FILE* f, const T& v) {
     if (v) serString(f, v); else fputs("null", f);
   } else if constexpr (kNodePtr<D>) {
     serNodeRef(f, v);
-  } else if constexpr (IsListNode<D>::value) {  // a node object itself, e.g. `ListNode dummy(0);`
+  } else if constexpr (kIsNode<D>) {  // a node object itself, e.g. `ListNode dummy(0);`
     serNodeRef(f, &v);
   } else if constexpr (std::is_pointer_v<D>) {
     if (v) fprintf(f, "\"%p\"", (const void*)v); else fputs("null", f);
@@ -262,10 +273,29 @@ inline void begin() {
   if (const char* cap = std::getenv("VIZ_STEP_CAP")) stepCap() = std::atol(cap);
 }
 
-/** A returned value as LeetCode prints it: a list node pointer becomes [1,2,3]. */
+/** A returned value as LeetCode prints it: a list becomes [1,2,3], a tree its level order [1,null,2,3]. */
 template <class T> void serResult(FILE* f, const T& v) {
   budget() = kVarBudget;
-  if constexpr (kNodePtr<std::decay_t<T>>) {
+  using D = std::decay_t<T>;
+  if constexpr (kNodePtr<D> && IsTreeNode<std::remove_cv_t<std::remove_pointer_t<D>>>::value) {
+    std::vector<D> order{v};  // level order, nulls included
+    std::vector<const void*> seen;
+    for (size_t i = 0; i < order.size() && order.size() < 2000; ++i) {
+      auto n = order[i];
+      if (!n || !readable(n) || std::find(seen.begin(), seen.end(), n) != seen.end()) { order[i] = nullptr; continue; }
+      seen.push_back(n);
+      order.push_back(n->left);
+      order.push_back(n->right);
+    }
+    size_t last = order.size();
+    while (last > 0 && !order[last - 1]) --last;  // LeetCode drops trailing nulls
+    fputc('[', f);
+    for (size_t i = 0; i < last; ++i) {
+      if (i) fputc(',', f);
+      if (order[i]) ser(f, order[i]->val); else fputs("null", f);
+    }
+    fputc(']', f);
+  } else if constexpr (kNodePtr<D>) {
     fputc('[', f);
     std::vector<const void*> seen;
     for (auto n = v; n && readable(n) && std::find(seen.begin(), seen.end(), n) == seen.end() && seen.size() < 1000; n = n->next) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
-import { cls, clamp, layoutLists, ListView, pointerVars, ValueView } from './renderers';
+import { cls, clamp, firstVisits, hasListNodes, hasTreeNodes, HeapContext, layoutLists, ListView, pointerVars, TreeView, ValueView } from './renderers';
 import './style.css';
 
 interface Saved {
@@ -18,34 +18,31 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
-// Phase 5: linked list reversal. Nodes stay put while the `next` arrows flip, and prev / curr / next slide along.
+// Phase 6: a binary tree. Swapped subtrees slide to their new side, with the recursion path, current node and call stack.
 const DEFAULT_CODE = `/**
- * Definition for singly-linked list.
- * struct ListNode {
+ * Definition for a binary tree node.
+ * struct TreeNode {
  *     int val;
- *     ListNode *next;
- *     ListNode() : val(0), next(nullptr) {}
- *     ListNode(int x) : val(x), next(nullptr) {}
- *     ListNode(int x, ListNode *next) : val(x), next(next) {}
+ *     TreeNode *left;
+ *     TreeNode *right;
+ *     TreeNode() : val(0), left(nullptr), right(nullptr) {}
+ *     TreeNode(int x) : val(x), left(nullptr), right(nullptr) {}
+ *     TreeNode(int x, TreeNode *left, TreeNode *right) : val(x), left(left), right(right) {}
  * };
  */
 class Solution {
 public:
-    ListNode* reverseList(ListNode* head) {
-        ListNode* prev = nullptr;
-        ListNode* curr = head;
-        while (curr) {
-            ListNode* next = curr->next;
-            curr->next = prev;
-            prev = curr;
-            curr = next;
-        }
-        return prev;
+    TreeNode* invertTree(TreeNode* root) {
+        if (!root) return nullptr;
+        swap(root->left, root->right);
+        invertTree(root->left);
+        invertTree(root->right);
+        return root;
     }
 };
 `;
-const DEFAULT_INPUT = 'head = [1,2,3,4,5]\nhead = [1,2]\nhead = []';
-const DEFAULT_EXPECTED = '[5,4,3,2,1]\n[2,1]\n[]';
+const DEFAULT_INPUT = 'root = [4,2,7,1,3,6,9]\nroot = [2,1,3]\nroot = []';
+const DEFAULT_EXPECTED = '[4,7,2,9,6,3,1]\n[2,3,1]\n[]';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
@@ -317,34 +314,89 @@ interface CanvasProps {
 
 function Canvas(p: CanvasProps) {
   const layout = useMemo(() => layoutLists(p.steps), [p.steps]);
+  const visits = useMemo(() => firstVisits(p.steps), [p.steps]);
+  const [expanded, setExpanded] = useState<number[]>([]); // outer frames the user opened
   if (!p.step) return <div className="empty muted">{p.hasRun ? 'No steps were recorded.' : 'Paste a solution and input, then press ▶ Run & Record.'}</div>;
-  const depth = p.step.stack.length;
-  const hasNodes = Object.keys(p.step.heap ?? {}).length > 0 || pointerVars(p.step.stack.at(-1)).length > 0;
+  const step = p.step;
+  const depth = step.stack.length;
+  const active = step.stack.at(-1);
+  const showList = hasListNodes(step.heap) || pointerVars(active, 'list', step.heap).length > 0;
+  const showTree = hasTreeNodes(step.heap) || pointerVars(active, 'tree', step.heap).length > 0;
+  const toggle = (level: number) => setExpanded((e) => (e.includes(level) ? e.filter((x) => x !== level) : [...e, level]));
   return (
-    <div className="canvas">
-      {hasNodes && (
-        <div className="frame active heap-section">
-          <div className="frame-title mono">linked list</div>
-          <ListView layout={layout} step={p.step} prev={p.prev} frame={p.step.stack.at(-1)} hidden={p.hidden} stepKey={p.stepKey} />
-        </div>
-      )}
-      {[...p.step.stack].reverse().map((frame, k) => {
-        const level = depth - 1 - k;
-        const prevFrame = p.prev?.stack[level]?.fn === frame.fn ? p.prev.stack[level] : undefined;
-        return <FrameView key={level} frame={frame} prevFrame={prevFrame} active={k === 0} {...p} />;
-      })}
-      {p.hidden.length > 0 && (
-        <div className="tray muted">
-          Hidden:{' '}
-          {p.hidden.map((n) => (
-            <button key={n} className="chip" title="Show again" onClick={() => p.onUnhide(n)}>
-              {n} ✕
+    <HeapContext.Provider value={step.heap}>
+      <div className="canvas">
+        {depth > 1 && (
+          <div className="callstack mono small">
+            <span className="muted">call stack:</span>
+            {step.stack.map((f, level) => (
+              <button key={level} className={cls('chip', level === depth - 1 && 'selected')} title="Show / hide this call's variables" onClick={() => toggle(level)}>
+                {f.fn}({frameSummary(f, step.heap)})
+              </button>
+            ))}
+          </div>
+        )}
+        {showTree && (
+          <div className="frame active heap-section">
+            <div className="frame-title mono">binary tree</div>
+            <TreeView step={step} prev={p.prev} hidden={p.hidden} stepKey={p.stepKey} visits={visits} />
+          </div>
+        )}
+        {showList && (
+          <div className="frame active heap-section">
+            <div className="frame-title mono">linked list</div>
+            <ListView layout={layout} step={step} prev={p.prev} frame={active} hidden={p.hidden} stepKey={p.stepKey} />
+          </div>
+        )}
+        {[...step.stack].reverse().map((frame, k) => {
+          const level = depth - 1 - k;
+          const prevFrame = p.prev?.stack[level]?.fn === frame.fn ? p.prev.stack[level] : undefined;
+          // Only the innermost call is open by default: deep recursion would otherwise repeat everything per frame.
+          return k === 0 || expanded.includes(level) ? (
+            <FrameView key={level} frame={frame} prevFrame={prevFrame} active={k === 0} {...p} />
+          ) : (
+            <button key={level} className="frame collapsed mono" title="Show this call's variables" onClick={() => toggle(level)}>
+              ▸ {frame.fn}({frameSummary(frame, step.heap)})
             </button>
-          ))}
-        </div>
-      )}
-    </div>
+          );
+        })}
+        {p.hidden.length > 0 && (
+          <div className="tray muted">
+            Hidden:{' '}
+            {p.hidden.map((n) => (
+              <button key={n} className="chip" title="Show again" onClick={() => p.onUnhide(n)}>
+                {n} ✕
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </HeapContext.Provider>
   );
+}
+
+/** `root→3, lo=-inf` style summary of a call's first few variables (usually its parameters). */
+function frameSummary(f: TraceFrame, heap: TraceStep['heap']): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const v of f.vars) {
+    if (seen.has(v.n) || v.t.endsWith('· member')) continue;
+    seen.add(v.n);
+    const x = v.v;
+    const node = typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$ptr === 'string' ? heap?.[x.$ptr as string] : undefined;
+    const text = node
+      ? `→${JSON.stringify(node.val)}`
+      : Array.isArray(x)
+        ? `[${x.length}]`
+        : typeof x === 'object' && x !== null
+          ? '{…}'
+          : typeof x === 'string'
+            ? JSON.stringify(x.length > 8 ? x.slice(0, 7) + '…' : x)
+            : String(x);
+    parts.push(node ? `${v.n}${text}` : `${v.n}=${text}`);
+    if (parts.length === 3) break;
+  }
+  return parts.join(', ');
 }
 
 function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame; active: boolean }) {

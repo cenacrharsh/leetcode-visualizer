@@ -19,10 +19,12 @@ export interface PtrJson {
   bad?: true;
 }
 
-/** A linked node (ListNode or the user's own struct with `val` + `next`). */
+/** A linked node: a list node (`val` + `next`) or a tree node (`val` + `left` + `right`), LeetCode's or the user's own. */
 export interface HeapNode {
   val: Json;
   next?: Json; // PtrJson or null
+  left?: Json;
+  right?: Json;
 }
 
 export interface TraceStep {

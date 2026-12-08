@@ -1,6 +1,7 @@
 // Visual renderers for traced values (SVG). Animation rules (BRAINSTORM §6.2):
 // elements are keyed by a stable identity so they move instead of being redrawn; CSS transitions
 // on `transform` (duration --dur) do the motion; a flash restarts by re-keying an inner element.
+import { createContext, useContext } from 'react';
 import type { HeapNode, Json, PtrJson, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
 
 export const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ');
@@ -11,7 +12,18 @@ export const ptrAddr = (x: Json | undefined) => (isPtr(x) && !x.bad ? x.$ptr : u
 
 const fmt = (x: Json): string =>
   typeof x === 'string' ? JSON.stringify(x) : isPtr(x) ? `→@${x.$ptr.slice(-4)}` : typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x);
-const fmtCell = (x: Json) => (typeof x === 'string' ? (x === ' ' ? '␣' : x) : fmt(x));
+const fmtCell = (x: Json, heap?: Record<string, HeapNode>): string => {
+  if (isPtr(x) && heap?.[x.$ptr]) return `→${fmtCell(heap[x.$ptr].val)}`; // a node pointer in a container: its value
+  return typeof x === 'string' ? (x === ' ' ? '␣' : x) : fmt(x);
+};
+
+/** The current step's heap, so containers of node pointers (a BFS queue) can show node values. */
+export const HeapContext = createContext<Record<string, HeapNode> | undefined>(undefined);
+/** Components shadow the module-level fmtCell with this one, which knows the heap. */
+const useCellFormat = () => {
+  const heap = useContext(HeapContext);
+  return (x: Json) => fmtCell(x, heap);
+};
 const textWidth = (s: string) => s.length * 7.8 + 16; // monospace 13px, plus padding
 const shorten = (s: string, max = 40) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
 
@@ -32,7 +44,7 @@ interface SetJson {
 const isObj = (v: Json | undefined): v is { [k: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isMap = (v: Json | undefined): v is MapJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$map);
 const isSet = (v: Json | undefined): v is SetJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$set);
-const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object');
+const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object' || isPtr(x));
 /** vector<vector<T>> of simple values (rows may differ in length). */
 const isGrid = (v: Json | undefined): v is Cell[][] => Array.isArray(v) && v.length > 0 && v.every((row) => isCells(row) && Array.isArray(row));
 
@@ -193,6 +205,7 @@ const IDX = 20; // index label row
 const PTR = 26; // height of one pointer row
 
 function ArrayView(p: { items: Cell[]; prev?: Cell[]; stepKey: number; crashed: boolean } & ArrayMarks) {
+  const fmtCell = useCellFormat();
   const n = p.items.length;
   const levels = new Map<number, number>();
   const placed = p.ptrs.map((ptr) => {
@@ -306,6 +319,7 @@ const setEntries = (s: SetJson) => s.$set.filter((x) => x !== '…').map((key) =
 const RH = 30; // row height
 
 function MapView(p: { value: MapJson; prev?: MapJson; stepKey: number }) {
+  const fmtCell = useCellFormat();
   const entries = diffEntries(mapEntries(p.value), p.prev && mapEntries(p.prev), !!p.value.unordered);
   if (entries.length === 0) return <span className="scalar mono muted">{'{ }'} empty</span>;
   const keyW = Math.max(44, ...entries.map((e) => textWidth(shorten(fmtCell(e.key), 24))));
@@ -332,6 +346,7 @@ function MapView(p: { value: MapJson; prev?: MapJson; stepKey: number }) {
 }
 
 function SetView(p: { value: SetJson; prev?: SetJson; stepKey: number }) {
+  const fmtCell = useCellFormat();
   const entries = diffEntries(setEntries(p.value), p.prev && setEntries(p.prev), !!p.value.unordered);
   if (entries.length === 0) return <span className="scalar mono muted">{'{ }'} empty</span>;
   let x = 1;
@@ -382,6 +397,7 @@ const GLEFT = 24; // row-index labels
 const GTOP = 16; // column-index labels
 
 function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; stepKey: number; crashed: boolean }) {
+  const fmtCell = useCellFormat();
   const nRows = p.rows.length;
   const nCols = Math.max(1, ...p.rows.map((r) => r.length));
   const cw = clamp(Math.max(...p.rows.flat().map((x) => textWidth(fmtCell(x)))), 30, 64);
@@ -463,6 +479,7 @@ function align(kind: SeqKind, prev: Json[] | undefined, cur: Json[]): { a: numbe
 const SH = 36; // stack/lane cell height (room for a sub-label)
 
 function SeqCell(p: { x: Json; w: number; sub?: string }) {
+  const fmtCell = useCellFormat();
   return (
     <>
       <title>{p.sub ?? fmt(p.x)}</title>
@@ -484,16 +501,17 @@ interface SeqProps {
   stepKey: number;
 }
 
-const seqWidth = (xs: Json[], sub?: (x: Json) => string | undefined) =>
+const seqWidth = (xs: Json[], sub: ((x: Json) => string | undefined) | undefined, fmtCell: (x: Json) => string) =>
   Math.max(CW, ...xs.map((x) => textWidth(shorten(fmtCell(x), 24))), ...xs.map((x) => textWidth(shorten(sub?.(x)?.split(' = ')[1] ?? '', 12)) - 6));
 
 function StackView(p: SeqProps) {
+  const fmtCell = useCellFormat();
   const { L } = align('stack', p.prev, p.items);
   const popped = p.prev ? p.prev.slice(L) : [];
   if (p.items.length === 0 && popped.length === 0) return <span className="scalar mono muted">empty stack</span>;
   const total = p.items.length + popped.length;
   const y = (pos: number) => (total - 1 - pos) * SH;
-  const w = seqWidth([...p.items, ...popped], p.sub);
+  const w = seqWidth([...p.items, ...popped], p.sub, fmtCell);
   const GUTTER = 34; // "top →"
   return (
     <svg className="viz stack" width={GUTTER + w + 2} height={total * SH + 2}>
@@ -526,13 +544,14 @@ function StackView(p: SeqProps) {
 }
 
 function LaneView(p: SeqProps & { kind: SeqKind }) {
+  const fmtCell = useCellFormat();
   const { a, f, L } = align(p.kind, p.prev, p.items);
   const removed = (p.prev ?? []).map((x, i) => ({ x, i })).filter(({ i }) => i < a || i >= a + L);
   if (p.items.length === 0 && removed.length === 0) return <span className="scalar mono muted">empty {p.kind}</span>;
   const pos = (prevIndex: number) => prevIndex - a + f; // where a removed element was, in current positions
   const minPos = Math.min(0, ...removed.map((r) => pos(r.i)));
   const maxPos = Math.max(p.items.length - 1, ...removed.map((r) => pos(r.i)));
-  const w = seqWidth([...p.items, ...removed.map((r) => r.x)], p.sub);
+  const w = seqWidth([...p.items, ...removed.map((r) => r.x)], p.sub, fmtCell);
   const shift = (a - f) * w; // kept elements slide this far left (dequeue) or right (push_front)
   return (
     <svg className="viz lane" width={(maxPos - minPos + 1) * w + 2} height={SH + 18}>
@@ -582,22 +601,43 @@ export interface ListLayout {
   labelRows: number[]; // per row: how many pointer labels can stack above one node
 }
 
-/** Node pointers of a frame: variables holding a node pointer (or null, if declared as a pointer). */
-export const pointerVars = (frame: TraceFrame | undefined) =>
-  (frame?.vars ?? []).filter((v, i, all) => (isPtr(v.v) || (v.v === null && v.t.includes('*'))) && all.findLastIndex((x) => x.n === v.n) === i);
+export const isTreeNode = (n: HeapNode) => 'left' in n || 'right' in n;
+export const isListNode = (n: HeapNode) => 'next' in n;
+
+/** Whether a pointer variable belongs to the list view or the tree view (null pointers: by their type). */
+function ptrKind(v: TraceVar, heap: Record<string, HeapNode> | undefined): 'list' | 'tree' {
+  const node = heap?.[ptrAddr(v.v) ?? ''];
+  if (node) return isTreeNode(node) ? 'tree' : 'list';
+  if (/tree/i.test(v.t)) return 'tree';
+  if (/list/i.test(v.t)) return 'list';
+  const nodes = Object.values(heap ?? {});
+  return nodes.some(isTreeNode) && !nodes.some(isListNode) ? 'tree' : 'list';
+}
+
+/** Node pointers of a frame (variables holding a node pointer, or null if declared as a pointer), optionally of one kind. */
+export const pointerVars = (frame: TraceFrame | undefined, kind?: 'list' | 'tree', heap?: Record<string, HeapNode>) =>
+  (frame?.vars ?? []).filter(
+    (v, i, all) =>
+      (isPtr(v.v) || (v.v === null && v.t.includes('*'))) && all.findLastIndex((x) => x.n === v.n) === i && (!kind || ptrKind(v, heap) === kind),
+  );
 
 /**
  * Places every node that appears anywhere in a test case: following `next` from each variable (in order),
  * a node goes right after its predecessor when that spot is free, otherwise it starts a new row.
  * Done once per case, so nodes don't move while the arrows between them change.
  */
+const listNodes = (heap?: Record<string, HeapNode>) => {
+  const out = Object.fromEntries(Object.entries(heap ?? {}).filter(([, n]) => isListNode(n)));
+  return Object.keys(out).length ? out : undefined;
+};
+
 export function layoutLists(steps: TraceStep[]): ListLayout {
   const slots = new Map<string, Slot>();
   const used = new Set<string>();
   const labelRows: number[] = [1];
   let rows = 0;
   for (const step of steps) {
-    const heap = step.heap;
+    const heap = listNodes(step.heap);
     if (!heap) continue;
     const fromVars = step.stack.flatMap((f) => f.vars.map((v) => ptrAddr(v.v)).filter((a): a is string => !!a && !!heap[a]));
     const targets = new Set(Object.values(heap).map((n) => ptrAddr(n.next)));
@@ -619,7 +659,7 @@ export function layoutLists(steps: TraceStep[]): ListLayout {
     }
     // Room for the labels of the innermost frame's pointers (null ones sit in row 0's ∅ slot).
     const count = new Map<string, number>();
-    for (const v of pointerVars(step.stack.at(-1))) {
+    for (const v of pointerVars(step.stack.at(-1), 'list', step.heap)) {
       const slot = slots.get(ptrAddr(v.v) ?? '');
       const key = slot ? `${slot.row},${slot.col}` : 'null';
       count.set(key, (count.get(key) ?? 0) + 1);
@@ -638,7 +678,7 @@ const LBL = 16; // one pointer label
 const BELOW = 30; // room for arrows that curve under a row
 
 export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceStep; frame?: TraceFrame; hidden: string[]; stepKey: number }) {
-  const heap = p.step.heap ?? {};
+  const heap = listNodes(p.step.heap) ?? {};
   const { slots, rows, labelRows } = p.layout;
   // y of each row's node boxes
   const rowY: number[] = [];
@@ -676,7 +716,7 @@ export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceS
 
   // pointer labels: innermost frame's node pointers, stacked above their node (or the ∅ slot)
   const labels = new Map<string, { name: string; level: number }[]>();
-  for (const v of pointerVars(p.frame)) {
+  for (const v of pointerVars(p.frame, 'list', p.step.heap)) {
     if (p.hidden.includes(v.n)) continue;
     const addr = ptrAddr(v.v);
     const key = addr && slots.has(addr) && heap[addr] ? addr : 'null';
@@ -740,6 +780,126 @@ export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceS
           );
         }),
       )}
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Binary trees: a tidy layout per step (in-order x, depth y), so swapped subtrees slide to their new side
+// ---------------------------------------------------------------------------
+
+/** For each tree node, the first step at which the innermost frame pointed at it ("visited"). */
+export function firstVisits(steps: TraceStep[]): Map<string, number> {
+  const seen = new Map<string, number>();
+  steps.forEach((step, i) => {
+    for (const v of pointerVars(step.stack.at(-1), 'tree', step.heap)) {
+      const a = ptrAddr(v.v);
+      if (a && !seen.has(a)) seen.set(a, i);
+    }
+  });
+  return seen;
+}
+
+export const hasTreeNodes = (heap?: Record<string, HeapNode>) => Object.values(heap ?? {}).some(isTreeNode);
+export const hasListNodes = (heap?: Record<string, HeapNode>) => Object.values(heap ?? {}).some(isListNode);
+
+const TR = 16; // node radius
+const TDX = 42; // horizontal spacing (one in-order position)
+const TDY = 62; // vertical spacing (one level)
+
+function layoutTree(heap: Record<string, HeapNode>, rootHints: string[]) {
+  const tree = new Map(Object.entries(heap).filter(([, n]) => isTreeNode(n)));
+  const children = new Set<string>();
+  for (const n of tree.values()) [ptrAddr(n.left), ptrAddr(n.right)].forEach((c) => c && children.add(c));
+  const roots = [...new Set([...rootHints, ...tree.keys()])].filter((a) => tree.has(a) && !children.has(a));
+  const pos = new Map<string, { x: number; depth: number }>();
+  let x = 0;
+  let depth = 0;
+  const visit = (a: string | undefined, d: number) => {
+    if (!a || !tree.has(a) || pos.has(a)) return;
+    pos.set(a, { x: -1, depth: d }); // mark first (guards against cycles)
+    visit(ptrAddr(tree.get(a)!.left), d + 1);
+    pos.set(a, { x: x++, depth: d });
+    depth = Math.max(depth, d);
+    visit(ptrAddr(tree.get(a)!.right), d + 1);
+  };
+  for (const r of roots) {
+    visit(r, 0);
+    x += 0.5; // gap between separate trees
+  }
+  return { pos, width: x, depth };
+}
+
+export function TreeView(p: {
+  step: TraceStep;
+  prev?: TraceStep;
+  hidden: string[];
+  stepKey: number;
+  visits: Map<string, number>;
+}) {
+  const heap = p.step.heap ?? {};
+  const frames = p.step.stack;
+  const active = frames.at(-1);
+  const hints = frames.flatMap((f) => f.vars.map((v) => ptrAddr(v.v)).filter((a): a is string => !!a));
+  const { pos, width, depth } = layoutTree(heap, hints);
+  const NULLW = 46; // ∅ slot on the left
+  const at = (a: string) => ({ x: NULLW + 22 + pos.get(a)!.x * TDX, y: 30 + pos.get(a)!.depth * TDY });
+
+  const current = new Set(pointerVars(active, 'tree', heap).map((v) => ptrAddr(v.v)).filter(Boolean));
+  const onPath = new Set(frames.slice(0, -1).flatMap((f) => pointerVars(f, 'tree', heap).map((v) => ptrAddr(v.v)).filter(Boolean)));
+
+  const labels = new Map<string, string[]>();
+  for (const v of pointerVars(active, 'tree', heap)) {
+    if (p.hidden.includes(v.n)) continue;
+    const a = ptrAddr(v.v);
+    const key = a && pos.has(a) ? a : 'null';
+    labels.set(key, [...(labels.get(key) ?? []), v.n]);
+  }
+
+  const edge = (from: string, to: string) => {
+    const a = at(from);
+    const b = at(to);
+    const sy = a.y + TR;
+    const ty = b.y - TR;
+    return `path("M ${a.x} ${sy} C ${a.x} ${sy + (ty - sy) / 3} ${b.x} ${ty - (ty - sy) / 3} ${b.x} ${ty}")`;
+  };
+
+  return (
+    <svg className="viz tree" width={NULLW + 44 + Math.max(width, 1) * TDX} height={30 + depth * TDY + TR + 24}>
+      <g className="null-slot" transform="translate(4, 14)">
+        <rect width={NULLW - 10} height={32} rx={4} />
+        <text x={(NULLW - 10) / 2} y={16}>∅</text>
+      </g>
+      {[...pos.keys()].flatMap((a) =>
+        (['left', 'right'] as const).map((side) => {
+          const c = ptrAddr(heap[a][side]);
+          return c && pos.has(c) ? <path key={`${a}-${side}`} className="edge" style={{ d: edge(a, c) } as React.CSSProperties} /> : null;
+        }),
+      )}
+      {[...pos.keys()].map((a) => {
+        const node = heap[a];
+        const before = p.prev?.heap?.[a];
+        const status = p.prev === undefined ? 'same' : !before ? 'added' : JSON.stringify(before.val) !== JSON.stringify(node.val) ? 'updated' : 'same';
+        const visited = (p.visits.get(a) ?? Infinity) <= p.stepKey;
+        const { x, y } = at(a);
+        return (
+          <g key={a} className="slide" style={{ transform: `translate(${x}px, ${y}px)` }}>
+            <g key={status === 'same' ? 'same' : `${status}-${p.stepKey}`} className={cls('row tnode', status, visited && 'visited', onPath.has(a) && 'on-path', current.has(a) && 'current')}>
+              <title>{a}</title>
+              <circle r={TR} />
+              <text>{shorten(fmtCell(node.val), 4)}</text>
+            </g>
+          </g>
+        );
+      })}
+      {[...labels.entries()].map(([key, names]) => {
+        const { x, y } = key === 'null' ? { x: 4 + (NULLW - 10) / 2 - TR - 4, y: 14 + 16 } : at(key);
+        return (
+          <g key={`l-${names.join(',')}`} className={cls('slide tree-label', key === 'null' && 'is-null')} style={{ transform: `translate(${x + TR + 4}px, ${y - TR}px)` }}>
+            <text>{names.join(', ')}</text>
+          </g>
+        );
+      })}
     </svg>
   );
 }
