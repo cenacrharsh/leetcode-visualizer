@@ -1,6 +1,6 @@
 # LeetCode Visualizer (POC)
 
-A VS Code extension: paste a C++ LeetCode solution and its input, then dry-run it step by step. You see the current line, the call stack, every variable, and arrays/strings drawn as cells with index pointers (`l`, `r`, `mid`, …) that slide as they move. Out-of-bounds indexes, crashes and compile errors are pointed out on your own line numbers.
+A VS Code extension: paste a C++ LeetCode solution and its test cases, then dry-run it step by step. You see the current line, the call stack and every variable. Arrays and strings are drawn as cells with index pointers (`l`, `r`, `mid`, …) that slide as they move. Hash maps and sets are drawn as tables whose entries flash when added or updated and are crossed out when erased. Out-of-bounds indexes, crashes and compile errors are pointed out on your own line numbers.
 
 The design and roadmap are in `BRAINSTORM.md`.
 
@@ -30,12 +30,20 @@ That produces `leetcode-visualizer-0.0.1.vsix`. In VS Code: Extensions view → 
 ## Using it
 
 1. Paste the whole `class Solution { ... };` (`#include <bits/stdc++.h>` and `using namespace std;` are fine either way).
-2. Input in LeetCode style: `nums = [2,7,11,15], target = 9`, or one value per line.
-3. Optional: the expected output, e.g. `[0,1]`.
-4. **▶ Run & Record**, then step with ◀ ▶ (or ← → keys), drag the slider, or press ▷ / Space to play.
+2. Test cases in LeetCode style, one per line: `nums = [2,7,11,15], target = 9`. LeetCode's own testcase format (one value per line) works too, and a leading `Input:` copied from a problem is ignored.
+3. Optional: the expected outputs, one line per test case, e.g. `[0,1]`.
+4. **▶ Run & Record**. Each test case gets a ✅/❌ tab, and the first failing one opens automatically. Step with ◀ ▶ (or ← → keys), drag the slider, or press ▷ / Space to play.
 
 Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, any return type.
-Inside the solution, `vector`, `string`, maps, sets, `pair`, `stack`/`queue`/`priority_queue` are all recorded; arrays and strings get the cell view, other containers are shown as text for now.
+Inside the solution, everything is recorded. These get a visual view:
+
+| Structure | View |
+|---|---|
+| `vector`, C arrays, `string` | Cells with index pointers |
+| `map`, `unordered_map` (and `multimap`) | Key → value table. Unordered maps are sorted by key so rows don't jump around. |
+| `set`, `unordered_set` (and `multiset`) | A row of cells |
+
+`pair`, 2D vectors, `stack`/`queue`/`priority_queue` are shown as text for now (see the roadmap in `BRAINSTORM.md`).
 
 **Overrides:** if the pointer arrows guess wrong, add a comment: `// @viz pointers(nums: l, r)`.
 
@@ -50,7 +58,7 @@ Inside the solution, `vector`, `string`, maps, sets, `pair`, `stack`/`queue`/`pr
 | `npm run try` | Run every `samples/*.cpp` through the full pipeline and check the results |
 | `node dist/try.js --dump samples/07-binary-search.cpp` then open `dev/preview.html?autorun&step=5` | Preview the panel in a browser with a recorded run |
 
-Each sample's header comments say what to expect (`// input:`, `// expected:`, `// expect-error: runtime`, …).
+Each sample's header comments say what to expect (`// input:` and `// expected:` once per test case, `// expect-error: runtime`, …).
 
 ### How it works
 

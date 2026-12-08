@@ -24,13 +24,20 @@ export interface RunError {
   line?: number;
 }
 
-export interface RunResult {
+/** One test case: its own process run and trace. */
+export interface CaseResult {
+  input: string; // the case's input text, as typed
   steps: TraceStep[];
   result?: Json; // the method's return value (or the in-place argument for void methods)
   hasResult: boolean;
   truncated: boolean;
   stdout: string;
-  error?: RunError;
+  error?: RunError; // runtime / timeout
+}
+
+export interface RunResult {
+  cases: CaseResult[];
+  error?: RunError; // parse / input / compile / internal: affects every case
   pointers: Record<string, string[]>; // array variable -> index variables drawn as arrows on it
 }
 

@@ -40,6 +40,18 @@ template <class A> struct AdaptorPeek : A {  // reads the protected underlying c
   static const typename A::container_type& get(const A& a) { return a.*(&AdaptorPeek::c); }
 };
 
+template <class T, class = void> struct HasKey : std::false_type {};  // map / set / multi / unordered
+template <class T>
+struct HasKey<T, std::void_t<typename T::key_type>> : std::true_type {};
+
+template <class T, class = void> struct HasMapped : std::false_type {};  // map-like (key → value)
+template <class T>
+struct HasMapped<T, std::void_t<typename T::mapped_type>> : std::true_type {};
+
+template <class T, class = void> struct HasHasher : std::false_type {};  // unordered_*
+template <class T>
+struct HasHasher<T, std::void_t<typename T::hasher>> : std::true_type {};
+
 template <class T> struct IsPair : std::false_type {};
 template <class A, class B> struct IsPair<std::pair<A, B>> : std::true_type {};
 
@@ -82,6 +94,11 @@ template <class T> void ser(FILE* f, const T& v) {
     fputc(']', f);
   } else if constexpr (IsPair<D>::value) {
     fputc('[', f); ser(f, v.first); fputc(',', f); ser(f, v.second); fputc(']', f);
+  } else if constexpr (HasKey<D>::value) {
+    // Tagged, so the UI can tell {"$map": [[k, v], ...]} / {"$set": [...]} apart from arrays.
+    fputs(HasMapped<D>::value ? "{\"$map\":" : "{\"$set\":", f);
+    serRange(f, v.begin(), v.end());
+    fputs(HasHasher<D>::value ? ",\"unordered\":true}" : "}", f);
   } else if constexpr (IsAdaptor<D>::value) {
     const auto& c = AdaptorPeek<D>::get(v);
     serRange(f, c.begin(), c.end());

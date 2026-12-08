@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar } from '../src/types';
+import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar } from '../src/types';
+import { cls, clamp, ValueView } from './renderers';
 import './style.css';
 
 interface Saved {
@@ -18,27 +19,47 @@ const vscode = acquireVsCodeApi();
 
 const DEFAULT_CODE = `class Solution {
 public:
-    int search(vector<int>& nums, int target) {
-        int lo = 0, hi = (int)nums.size() - 1;
-        while (lo <= hi) {
-            int mid = lo + (hi - lo) / 2;
-            if (nums[mid] == target) return mid;
-            else if (nums[mid] < target) lo = mid + 1;
-            else hi = mid - 1;
+    vector<int> twoSum(vector<int>& nums, int target) {
+        unordered_map<int, int> seen;  // value -> index
+        for (int i = 0; i < nums.size(); i++) {
+            int need = target - nums[i];
+            if (seen.count(need)) return {seen[need], i};
+            seen[nums[i]] = i;
         }
-        return -1;
+        return {};
     }
 };
 `;
-const DEFAULT_INPUT = 'nums = [-1,0,3,5,9,12], target = 9';
-const DEFAULT_EXPECTED = '4';
+const DEFAULT_INPUT = 'nums = [2,7,11,15], target = 9\nnums = [3,2,4], target = 6\nnums = [3,3], target = 6';
+const DEFAULT_EXPECTED = '[0,1]\n[1,2]\n[0,1]';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
 const PLAY_MS: Record<Speed, number> = { slow: 1400, normal: 700, fast: 300, off: 400 };
 
-const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ');
-const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+// ---------------------------------------------------------------------------
+// Verdicts
+// ---------------------------------------------------------------------------
+
+type Verdict = 'pass' | 'fail' | 'error' | 'unknown';
+
+const expectedLines = (expected: string) => expected.split('\n').map((l) => l.replace(/^\s*Output:\s*/i, '').trim()).filter(Boolean);
+
+function sameAsExpected(result: Json | undefined, expected: string): boolean {
+  try {
+    return JSON.stringify(result) === JSON.stringify(JSON.parse(expected));
+  } catch {
+    return JSON.stringify(result).replace(/\s/g, '') === expected.replace(/\s/g, '');
+  }
+}
+
+function verdict(c: CaseResult, expected: string | undefined): Verdict {
+  if (c.error || c.truncated) return 'error';
+  if (!c.hasResult || expected === undefined) return 'unknown';
+  return sameAsExpected(c.result, expected) ? 'pass' : 'fail';
+}
+
+const VERDICT_ICON: Record<Verdict, string> = { pass: '✅', fail: '❌', error: '⚠️', unknown: '•' };
 
 // ---------------------------------------------------------------------------
 // App
@@ -52,6 +73,7 @@ function App() {
   const [editing, setEditing] = useState(true);
   const [running, setRunning] = useState(false);
   const [run, setRun] = useState<RunResult | null>(null);
+  const [caseIdx, setCaseIdx] = useState(0);
   const [idx, setIdx] = useState(0);
   const [jumped, setJumped] = useState(false); // multi-step jumps snap instead of animating
   const [playing, setPlaying] = useState(false);
@@ -63,13 +85,20 @@ function App() {
     vscode.setState({ code, input, expected });
   }, [code, input, expected]);
 
+  // The latest expected text, read when a result arrives (the message listener is registered once).
+  const expectedRef = useRef(expected);
+  expectedRef.current = expected;
+
   useEffect(() => {
     const onMessage = (e: MessageEvent<ToWebview>) => {
       const m = e.data;
       if (m.type === 'running') setRunning(true);
       if (m.type === 'runResult') {
+        const exp = expectedLines(expectedRef.current);
+        const firstBad = m.result.cases.findIndex((c, i) => ['fail', 'error'].includes(verdict(c, exp[i])));
         setRunning(false);
         setRun(m.result);
+        setCaseIdx(Math.max(firstBad, 0)); // open the first failing case: that's what you want to debug
         setIdx(0);
         setJumped(true);
         setPlaying(false);
@@ -80,7 +109,8 @@ function App() {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  const total = run?.steps.length ?? 0;
+  const current = run?.cases[caseIdx];
+  const total = current?.steps.length ?? 0;
   const goTo = useCallback(
     (next: (cur: number) => number) =>
       setIdx((cur) => {
@@ -90,6 +120,13 @@ function App() {
       }),
     [total],
   );
+
+  const selectCase = (k: number) => {
+    setCaseIdx(k);
+    setIdx(0);
+    setJumped(true);
+    setPlaying(false);
+  };
 
   useEffect(() => {
     if (!playing) return;
@@ -116,8 +153,11 @@ function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [goTo, total]);
 
-  const step = run?.steps[idx];
-  const prev = idx > 0 ? run?.steps[idx - 1] : undefined;
+  const step = current?.steps[idx];
+  const prev = idx > 0 ? current?.steps[idx - 1] : undefined;
+  const exp = expectedLines(expected);
+  const atEnd = idx === total - 1 || total === 0;
+  const errorLine = run?.error?.line ?? (atEnd ? current?.error?.line : undefined);
   const startRun = () => vscode.postMessage({ type: 'run', code, input });
 
   return (
@@ -145,7 +185,7 @@ function App() {
           {editing ? (
             <Editor code={code} setCode={setCode} input={input} setInput={setInput} expected={expected} setExpected={setExpected} />
           ) : (
-            <CodeView code={code} input={input} line={step?.line} errorLine={idx === total - 1 || total === 0 ? run?.error?.line : undefined} onEdit={() => setEditing(true)} />
+            <CodeView code={code} input={current?.input ?? input} line={step?.line} errorLine={errorLine} onEdit={() => setEditing(true)} />
           )}
         </section>
         <section className="right">
@@ -165,6 +205,16 @@ function App() {
       </main>
 
       <footer>
+        {run && run.cases.length > 1 && (
+          <div className="cases">
+            <span className="muted">Test cases:</span>
+            {run.cases.map((c, k) => (
+              <button key={k} className={cls('case', k === caseIdx && 'selected')} title={c.input} onClick={() => selectCase(k)}>
+                {VERDICT_ICON[verdict(c, exp[k])]} Case {k + 1}
+              </button>
+            ))}
+          </div>
+        )}
         {total > 0 && (
           <div className="controls">
             <button title="First step (Home)" onClick={() => goTo(() => 0)}>⏮</button>
@@ -178,7 +228,7 @@ function App() {
             </span>
           </div>
         )}
-        <Output run={run} expected={expected} />
+        <Output run={run} current={current} expected={exp[caseIdx]} />
       </footer>
     </div>
   );
@@ -194,13 +244,13 @@ function Editor(p: { code: string; setCode(s: string): void; input: string; setI
       <label>Solution (C++)</label>
       <textarea className="mono grow" value={p.code} onChange={(e) => p.setCode(e.target.value)} spellCheck={false} />
       <label>
-        Input <span className="muted">e.g. nums = [2,7,11,15], target = 9 (or one value per line)</span>
+        Input <span className="muted">one test case per line: nums = [2,7,11,15], target = 9 (or LeetCode's one value per line)</span>
       </label>
-      <textarea className="mono" rows={3} value={p.input} onChange={(e) => p.setInput(e.target.value)} spellCheck={false} />
+      <textarea className="mono" rows={4} value={p.input} onChange={(e) => p.setInput(e.target.value)} spellCheck={false} />
       <label>
-        Expected output <span className="muted">(optional)</span>
+        Expected output <span className="muted">(optional, one line per test case)</span>
       </label>
-      <input className="mono" value={p.expected} onChange={(e) => p.setExpected(e.target.value)} spellCheck={false} />
+      <textarea className="mono" rows={3} value={p.expected} onChange={(e) => p.setExpected(e.target.value)} spellCheck={false} />
     </div>
   );
 }
@@ -213,7 +263,9 @@ function CodeView(p: { code: string; input: string; line?: number; errorLine?: n
   return (
     <div className="codeview">
       <div className="toolbar">
-        <span className="muted mono ellipsis">input: {p.input}</span>
+        <span className="muted mono ellipsis" title={p.input}>
+          input: {p.input.replace(/\n/g, ', ')}
+        </span>
         <button onClick={p.onEdit}>✎ Edit</button>
       </div>
       <pre className="mono" ref={ref}>
@@ -299,92 +351,6 @@ function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame;
 
 const rank = (pinned: string[], n: string) => (pinned.includes(n) ? pinned.indexOf(n) : pinned.length);
 
-const isCells = (v: Json): v is (string | number | boolean | null)[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object');
-
-function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; pointers: Record<string, string[]>; stepKey: number }) {
-  const { v, prev } = p;
-  const ptrs = pointerPositions(v.n, p.frame, p.pointers);
-  if (isCells(v.v)) {
-    return <ArrayView items={v.v} prev={prev && isCells(prev.v) ? prev.v : undefined} ptrs={ptrs} stepKey={p.stepKey} />;
-  }
-  if (typeof v.v === 'string' && /string/.test(v.t)) {
-    return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} ptrs={ptrs} stepKey={p.stepKey} />;
-  }
-  const changed = prev !== undefined && JSON.stringify(prev.v) !== JSON.stringify(v.v);
-  return (
-    <span key={changed ? `c${p.stepKey}` : 'same'} className={cls('scalar mono', changed && 'changed')}>
-      {typeof v.v === 'object' && v.v !== null ? JSON.stringify(v.v) : fmt(v.v)}
-    </span>
-  );
-}
-
-const fmt = (x: Json) => (typeof x === 'string' ? JSON.stringify(x) : String(x));
-const fmtCell = (x: Json) => (typeof x === 'string' ? (x === ' ' ? '␣' : x) : String(x));
-
-interface Ptr {
-  name: string;
-  index: number;
-}
-
-/** Integer variables of this frame used as indexes into `arr` (see inferPointers). */
-function pointerPositions(arr: string, frame: TraceFrame, pointers: Record<string, string[]>): Ptr[] {
-  const out: Ptr[] = [];
-  for (const name of pointers[arr] ?? []) {
-    const v = frame.vars.findLast((x) => x.n === name);
-    if (v && typeof v.v === 'number' && Number.isInteger(v.v)) out.push({ name, index: v.v });
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// Array renderer (SVG). Pointers are keyed by name, so they slide between steps.
-// ---------------------------------------------------------------------------
-
-const CW = 44; // cell width
-const CH = 34; // cell height
-const IDX = 20; // index label row
-const PTR = 26; // height of one pointer row
-
-function ArrayView(p: { items: Json[]; prev?: Json[]; ptrs: Ptr[]; stepKey: number }) {
-  const n = p.items.length;
-  const levels = new Map<number, number>();
-  const placed = p.ptrs.map((ptr) => {
-    const slot = clamp(ptr.index, -1, n);
-    const level = levels.get(slot) ?? 0;
-    levels.set(slot, level + 1);
-    return { ...ptr, slot, level, oob: ptr.index < 0 || ptr.index >= n };
-  });
-  const leftPad = placed.some((x) => x.slot < 0) ? 1 : 0;
-  const rightPad = placed.some((x) => x.slot >= n) ? 1 : 0;
-  const rows = Math.max(0, ...placed.map((x) => x.level + 1));
-  const width = (Math.max(n, 1) + leftPad + rightPad) * CW + 2;
-  const height = CH + IDX + rows * PTR + 4;
-
-  return (
-    <svg className="array" width={width} height={height}>
-      <g transform={`translate(${leftPad * CW + 1}, 1)`}>
-        {n === 0 && <text className="muted" x={CW / 2} y={CH / 2}>empty</text>}
-        {p.items.map((x, i) => {
-          const changed = p.prev !== undefined && (i >= p.prev.length || p.prev[i] !== x);
-          return (
-            <g key={changed ? `${i}-${p.stepKey}` : `${i}`} className={cls('cell', changed && 'changed')} transform={`translate(${i * CW}, 0)`}>
-              <rect width={CW} height={CH} />
-              <text x={CW / 2} y={CH / 2}>{fmtCell(x)}</text>
-              <text className="idx" x={CW / 2} y={CH + 10}>{i}</text>
-            </g>
-          );
-        })}
-        {placed.map((ptr) => (
-          <g key={ptr.name} className={cls('ptr', ptr.oob && 'oob')} style={{ transform: `translate(${ptr.slot * CW + CW / 2}px, ${CH + IDX + ptr.level * PTR}px)` }}>
-            <path d="M0,0 L-6,8 L6,8 Z" />
-            <text y={19}>{ptr.oob ? `${ptr.name}=${ptr.index}` : ptr.name}</text>
-          </g>
-        ))}
-      </g>
-    </svg>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Output
 // ---------------------------------------------------------------------------
@@ -398,38 +364,33 @@ const ERROR_LABEL: Record<string, string> = {
   internal: 'Internal error',
 };
 
-function sameAsExpected(result: Json | undefined, expected: string): boolean {
-  try {
-    return JSON.stringify(result) === JSON.stringify(JSON.parse(expected));
-  } catch {
-    return JSON.stringify(result).replace(/\s/g, '') === expected.replace(/\s/g, '');
-  }
-}
-
-function Output({ run, expected }: { run: RunResult | null; expected: string }) {
+function Output({ run, current, expected }: { run: RunResult | null; current?: CaseResult; expected?: string }) {
   if (!run) return null;
-  const verdict = run.hasResult && expected.trim() ? sameAsExpected(run.result, expected.trim()) : undefined;
+  const error = run.error ?? current?.error;
+  const v = current ? verdict(current, expected) : undefined;
   return (
     <div className="output">
-      {run.error && (
+      {error && (
         <div className="error-box">
-          <strong>{ERROR_LABEL[run.error.kind]}</strong>
-          {run.error.line ? <span className="muted"> · line {run.error.line}</span> : null}
-          <pre className="mono">{run.error.message}</pre>
+          <strong>{ERROR_LABEL[error.kind]}</strong>
+          {error.line ? <span className="muted"> · line {error.line}</span> : null}
+          <pre className="mono">{error.message}</pre>
         </div>
       )}
-      {run.truncated && <div className="warn">Trace stopped at the step limit ({run.steps.length} steps). Use a smaller input, or raise the "leetcodeViz.stepCap" setting.</div>}
-      {run.hasResult && (
+      {current?.truncated && (
+        <div className="warn">Trace stopped at the step limit ({current.steps.length} steps). Use a smaller input, or raise the "leetcodeViz.stepCap" setting.</div>
+      )}
+      {current?.hasResult && (
         <div className="result mono">
-          Output: <strong>{JSON.stringify(run.result)}</strong>
-          {verdict === true && <span className="ok"> ✅ matches expected</span>}
-          {verdict === false && <span className="bad"> ❌ expected {expected.trim()}</span>}
+          Output: <strong>{JSON.stringify(current.result)}</strong>
+          {v === 'pass' && <span className="ok"> ✅ matches expected</span>}
+          {v === 'fail' && <span className="bad"> ❌ expected {expected}</span>}
         </div>
       )}
-      {run.stdout && (
+      {current?.stdout && (
         <details>
           <summary className="muted">stdout</summary>
-          <pre className="mono">{run.stdout}</pre>
+          <pre className="mono">{current.stdout}</pre>
         </details>
       )}
     </div>

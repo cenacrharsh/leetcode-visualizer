@@ -339,7 +339,67 @@ function normalizeType(t: string): string {
   return t.replace(/\bstd::/g, '').replace(/\bconst\b/g, '').replace(/\s+/g, '').trim();
 }
 
-/** LeetCode input: `nums = [2,7,11,15], target = 9`, or one JSON value per line. */
+export interface TestCase {
+  text: string; // as typed, for display
+  args: Json[];
+}
+
+/**
+ * Several test cases, LeetCode style. A leading "Input:" (copied from a problem's examples) is ignored.
+ * - `name = value, ...`: a new case starts whenever a parameter is assigned again, so it works both
+ *   with one case per line and with one parameter per line.
+ * - one value per line (LeetCode's testcase box): every `params.length` lines form a case.
+ */
+export function parseCases(input: string, params: Param[]): TestCase[] {
+  if (params.length === 0) return [{ text: '', args: [] }];
+  const lines = input
+    .split('\n')
+    .map((l) => l.replace(/^\s*Input:\s*/i, '').trim())
+    .filter(Boolean);
+  const expected = params.map((p) => p.name).join(', ');
+  if (lines.length === 0) throw new UserError('input', `No input given. Expected values for: ${expected}.`);
+
+  const groups: string[][] = [];
+  if (lines.some((l) => assignedNames(l, params).length > 0)) {
+    let assigned = new Set<string>();
+    for (const line of lines) {
+      const names = assignedNames(line, params);
+      if (groups.length === 0 || names.some((n) => assigned.has(n))) {
+        groups.push([]);
+        assigned = new Set();
+      }
+      names.forEach((n) => assigned.add(n));
+      groups[groups.length - 1].push(line);
+    }
+  } else {
+    if (lines.length % params.length !== 0) {
+      throw new UserError('input', `Got ${lines.length} line(s), but each test case needs ${params.length} (${expected}). Use one value per line, or \`name = value, ...\`.`);
+    }
+    for (let i = 0; i < lines.length; i += params.length) groups.push(lines.slice(i, i + params.length));
+  }
+
+  return groups.map((g, k) => {
+    const text = g.join('\n');
+    return { text, args: inCase(k, groups.length, () => parseInput(text, params)) };
+  });
+}
+
+function assignedNames(line: string, params: Param[]): string[] {
+  const names = new Set(params.map((p) => p.name));
+  return [...line.matchAll(/(?:^|,)\s*([A-Za-z_]\w*)\s*=/g)].map((m) => m[1]).filter((n) => names.has(n));
+}
+
+/** Prefixes input errors with "Test case k:" when there is more than one case. */
+function inCase<T>(k: number, total: number, fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof UserError && total > 1) e.message = `Test case ${k + 1}: ${e.message}`;
+    throw e;
+  }
+}
+
+/** One test case: `nums = [2,7,11,15], target = 9`, or one JSON value per line. */
 export function parseInput(input: string, params: Param[]): Json[] {
   const text = input.trim();
   const starts = params.map((p) => {
@@ -406,21 +466,27 @@ function toCpp(v: Json, type: string, what: string): string {
   throw new UserError('input', `Input type \`${type}\` is not supported yet (parameter \`${what}\`).`);
 }
 
-function harness(method: MethodInfo, args: Json[]): string {
-  const lines = ['int main() {', '  viz::begin();'];
-  method.params.forEach((p, i) => {
-    if (p.pointer) throw new UserError('input', `Pointer parameters (\`${p.type}*\`) are not supported yet. ListNode/TreeNode inputs come in Phase 5/6.`);
-    lines.push(`  ${p.type} viz_a${i} = ${toCpp(args[i], p.type, p.name)};`);
-  });
+/** main(): runs test case `argv[1]` (one process per case, so each gets its own trace). */
+function harness(method: MethodInfo, cases: TestCase[]): string {
+  const ptr = method.params.find((p) => p.pointer);
+  if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet. ListNode/TreeNode inputs come in Phase 5/6.`);
   const call = `viz_sol.${method.name}(${method.params.map((_, i) => `viz_a${i}`).join(', ')})`;
-  lines.push('  Solution viz_sol;');
-  if (method.returnType === 'void') {
-    lines.push(`  ${call};`);
-    if (method.params.length) lines.push('  viz::result(viz_a0);'); // in-place problems: LeetCode checks the first argument
-  } else {
-    lines.push(`  auto viz_r = ${call};`, '  viz::result(viz_r);');
-  }
-  lines.push('  return 0;', '}');
+  const lines = ['int main(int argc, char** argv) {', '  viz::begin();', '  switch (argc > 1 ? std::atoi(argv[1]) : 0) {'];
+  cases.forEach((c, k) => {
+    lines.push(`  case ${k}: {`);
+    inCase(k, cases.length, () =>
+      method.params.forEach((p, i) => lines.push(`    ${p.type} viz_a${i} = ${toCpp(c.args[i], p.type, p.name)};`)),
+    );
+    lines.push('    Solution viz_sol;');
+    if (method.returnType === 'void') {
+      lines.push(`    ${call};`);
+      if (method.params.length) lines.push('    viz::result(viz_a0);'); // in-place problems: LeetCode checks the first argument
+    } else {
+      lines.push(`    auto viz_r = ${call};`, '    viz::result(viz_r);');
+    }
+    lines.push('    break;', '  }');
+  });
+  lines.push('  }', '  return 0;', '}');
   return lines.join('\n');
 }
 
@@ -432,6 +498,7 @@ export interface Prepared {
   source: string; // full main.cpp
   defines: string[];
   method: MethodInfo;
+  cases: TestCase[];
   pointers: Record<string, string[]>;
 }
 
@@ -442,7 +509,7 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   const root = tree.rootNode;
 
   const method = findSolutionMethod(root);
-  const args = parseInput(input, method.params);
+  const cases = parseCases(input, method.params);
 
   const ins = new Instrumenter();
   for (const fn of root.descendantsOfType('function_definition')) {
@@ -461,10 +528,10 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   if (userTypes.has('ListNode')) defines.push('VIZ_USER_LISTNODE');
   if (userTypes.has('TreeNode')) defines.push('VIZ_USER_TREENODE');
 
-  const source = ['#include "viz.hpp"', '#line 1 "solution.cpp"', ins.rw.apply(code), '#line 1 "harness.cpp"', harness(method, args), ''].join('\n');
+  const source = ['#include "viz.hpp"', '#line 1 "solution.cpp"', ins.rw.apply(code), '#line 1 "harness.cpp"', harness(method, cases), ''].join('\n');
   const pointers = inferPointers(root, code);
   tree.delete();
-  return { source, defines, method, pointers };
+  return { source, defines, method, cases, pointers };
 }
 
 /**

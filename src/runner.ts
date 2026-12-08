@@ -5,7 +5,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { prepare, UserError } from './instrument';
-import type { Json, RunResult, TraceStep } from './types';
+import type { CaseResult, Json, RunResult, TraceStep } from './types';
 
 export interface RunOptions {
   wasmDir: string; // where web-tree-sitter.wasm and tree-sitter-cpp.wasm live
@@ -38,7 +38,7 @@ function exec(file: string, args: string[], opts: { timeout: number; env?: NodeJ
 }
 
 export async function runSolution(code: string, input: string, opts: RunOptions): Promise<RunResult> {
-  const empty: RunResult = { steps: [], hasResult: false, truncated: false, stdout: '', pointers: {} };
+  const empty: RunResult = { cases: [], pointers: {} };
 
   let prepared;
   try {
@@ -52,7 +52,6 @@ export async function runSolution(code: string, input: string, opts: RunOptions)
   try {
     const src = path.join(dir, 'main.cpp');
     const exe = path.join(dir, 'solution');
-    const tracePath = path.join(dir, 'trace.jsonl');
     await fs.writeFile(src, prepared.source);
 
     const compile = await exec(
@@ -79,47 +78,57 @@ export async function runSolution(code: string, input: string, opts: RunOptions)
       return { ...empty, error: { kind: 'compile', message, line: line ? Number(line) : undefined } };
     }
 
-    const run = await exec(exe, [], {
-      timeout: opts.timeoutMs ?? 5_000,
-      env: { ...process.env, VIZ_TRACE: tracePath, VIZ_STEP_CAP: String(opts.stepCap ?? 10_000) },
-    });
-
-    const steps: TraceStep[] = [];
-    let result: Json | undefined;
-    let hasResult = false;
-    let truncated = false;
-    let prevRaw = '';
-    const raw = await fs.readFile(tracePath, 'utf8').catch(() => '');
-    for (const line of raw.split('\n')) {
-      if (!line) continue;
-      let rec: { line?: number; stack?: TraceStep['stack']; result?: Json; truncated?: boolean };
-      try {
-        rec = JSON.parse(line);
-      } catch {
-        continue; // a partial last line after a crash
-      }
-      if (rec.truncated) truncated = true;
-      else if ('result' in rec) {
-        result = rec.result;
-        hasResult = true;
-      } else if (rec.line !== undefined && rec.stack) {
-        // e.g. `if (c) return x;` on one line records the same state twice; keep one
-        if (line !== prevRaw) steps.push({ line: rec.line, stack: rec.stack });
-        prevRaw = line;
-      }
+    const cases: CaseResult[] = [];
+    for (let k = 0; k < prepared.cases.length; k++) {
+      cases.push(await runCase(exe, k, prepared.cases[k].text, path.join(dir, `trace-${k}.jsonl`), opts));
     }
-
-    const out: RunResult = { steps, result, hasResult, truncated, stdout: run.stdout, pointers: prepared.pointers };
-    const lastLine = steps.at(-1)?.line;
-    if (run.killed) {
-      out.error = { kind: 'timeout', message: `Stopped after ${(opts.timeoutMs ?? 5_000) / 1000}s (infinite loop?).`, line: lastLine };
-    } else if (run.code !== 0 || run.signal) {
-      const stderr = run.stderr.trim().replace(/^.*libc\+\+ Hardening assertion (.*) failed: (.*)$/m, '$2 (libc++ check `$1` failed)');
-      const why = stderr || (run.signal ? `Killed by ${run.signal}` : `Exited with code ${run.code}`);
-      out.error = { kind: 'runtime', message: `Crashed after step ${steps.length}: ${why}`, line: lastLine };
-    }
-    return out;
+    return { cases, pointers: prepared.pointers };
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+}
+
+/** Runs one test case of the compiled solution and reads its trace. */
+async function runCase(exe: string, k: number, input: string, tracePath: string, opts: RunOptions): Promise<CaseResult> {
+  const timeoutMs = opts.timeoutMs ?? 5_000;
+  const run = await exec(exe, [String(k)], {
+    timeout: timeoutMs,
+    env: { ...process.env, VIZ_TRACE: tracePath, VIZ_STEP_CAP: String(opts.stepCap ?? 10_000) },
+  });
+
+  const steps: TraceStep[] = [];
+  let result: Json | undefined;
+  let hasResult = false;
+  let truncated = false;
+  let prevRaw = '';
+  const raw = await fs.readFile(tracePath, 'utf8').catch(() => '');
+  for (const line of raw.split('\n')) {
+    if (!line) continue;
+    let rec: { line?: number; stack?: TraceStep['stack']; result?: Json; truncated?: boolean };
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue; // a partial last line after a crash
+    }
+    if (rec.truncated) truncated = true;
+    else if ('result' in rec) {
+      result = rec.result;
+      hasResult = true;
+    } else if (rec.line !== undefined && rec.stack) {
+      // e.g. `if (c) return x;` on one line records the same state twice; keep one
+      if (line !== prevRaw) steps.push({ line: rec.line, stack: rec.stack });
+      prevRaw = line;
+    }
+  }
+
+  const out: CaseResult = { input, steps, result, hasResult, truncated, stdout: run.stdout };
+  const lastLine = steps.at(-1)?.line;
+  if (run.killed) {
+    out.error = { kind: 'timeout', message: `Stopped after ${timeoutMs / 1000}s (infinite loop?).`, line: lastLine };
+  } else if (run.code !== 0 || run.signal) {
+    const stderr = run.stderr.trim().replace(/^.*libc\+\+ Hardening assertion (.*) failed: (.*)$/m, '$2 (libc++ check `$1` failed)');
+    const why = stderr || (run.signal ? `Killed by ${run.signal}` : `Exited with code ${run.code}`);
+    out.error = { kind: 'runtime', message: `Crashed after step ${steps.length}: ${why}`, line: lastLine };
+  }
+  return out;
 }

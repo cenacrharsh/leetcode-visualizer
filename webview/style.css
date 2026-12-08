@@ -86,22 +86,32 @@ button.icon:hover, button.icon.on { opacity: 1; }
 .scalar { display: inline-block; padding: 2px 8px; border-radius: 4px; background: var(--cell-bg); border: 1px solid var(--border); }
 .scalar.changed { animation: flash calc(var(--dur) * 2.5) ease-out; }
 
-/* ---------- array renderer ---------- */
-svg.array { display: block; overflow: visible; }
-svg.array text { fill: var(--vscode-foreground); dominant-baseline: central; text-anchor: middle; font-family: var(--vscode-editor-font-family, monospace); font-size: 13px; }
-svg.array text.idx { fill: var(--muted); font-size: 10px; }
-svg.array .cell rect { fill: var(--cell-bg); stroke: var(--border); }
-svg.array .cell.changed rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
-svg.array .ptr { transition: transform var(--dur) ease-in-out; }
-svg.array .ptr path { fill: var(--accent); }
-svg.array .ptr text { fill: var(--accent); font-weight: 700; font-size: 12px; }
-svg.array .ptr.oob path { fill: var(--error); }
-svg.array .ptr.oob text { fill: var(--error); }
+/* ---------- SVG renderers (arrays, maps, sets) ---------- */
+svg.viz { display: block; overflow: visible; }
+svg.viz text { fill: var(--vscode-foreground); dominant-baseline: central; text-anchor: middle; font-family: var(--vscode-editor-font-family, monospace); font-size: 13px; }
+svg.viz text.idx { fill: var(--muted); font-size: 10px; }
+svg.viz rect { fill: var(--cell-bg); stroke: var(--border); }
+svg.viz .slide { transition: transform var(--dur) ease-in-out; }
+svg.viz .cell.changed rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
+svg.viz .ptr path { fill: var(--accent); }
+svg.viz .ptr text { fill: var(--accent); font-weight: 700; font-size: 12px; }
+svg.viz .ptr.oob path { fill: var(--error); }
+svg.viz .ptr.oob text { fill: var(--error); }
+svg.map .key text { font-weight: 600; }
+svg.map .key rect { fill: var(--vscode-editor-inactiveSelectionBackground, #2f3237); }
+svg.viz .row.added rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
+svg.viz .row.updated .val rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
+svg.viz .row.removed rect { fill: transparent; stroke: var(--error); stroke-dasharray: 4 3; }
+svg.viz .row.removed text { fill: var(--error); text-decoration: line-through; }
+svg.viz .row.removed { animation: fade-out calc(var(--dur) * 3) ease-in forwards; }
 
 @keyframes flash { from { background: var(--flash); } to { background: var(--cell-bg); } }
 @keyframes flash-fill { from { fill: var(--flash); } to { fill: var(--cell-bg); } }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0.35; } }
 
-/* ---------- controls / output ---------- */
+/* ---------- test cases / controls / output ---------- */
+.cases { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+button.case.selected { border-color: var(--accent); background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
 .controls { display: flex; align-items: center; gap: 6px; }
 .controls input[type='range'] { flex: 1; padding: 0; }
 .step-label { min-width: 150px; text-align: right; }

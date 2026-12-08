@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **POC built (Phase 0 + Phase 1, no AI yet)**. See [§12](#12-poc-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
+> Status: **Phases 0–2 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) and [§13](#13-phase-2-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
 ---
 
@@ -381,6 +381,20 @@ All the original open questions are answered (decisions #1–#24). New, smaller 
 **Known gaps (by design for this POC):** `ListNode`/`TreeNode` inputs (Phase 5/6), maps/sets/2D grids rendered as text only (Phase 2/3), no return-value steps, no AI (AI-0 onward). `switch` bodies with declarations, `goto` and macros are only lightly handled.
 
 **Next step:** try it on real problems, collect what feels wrong, then continue with Phase 2 (hash maps + multiple test cases) and AI-0.
+
+## 13. Phase 2 status (2026-12-08)
+
+**Built:** hash maps, sets, and multiple test cases.
+
+- **Maps and sets** (`map`, `unordered_map`, `set`, `unordered_set`, and the `multi` variants) are tagged in the trace as `{"$map": [[k, v], …]}` or `{"$set": […]}`, with `"unordered": true` where it applies, so the UI can tell them apart from arrays.
+- **Map view:** a key → value table. **Set view:** a row of cells. Entries are keyed by their key, so rows **slide** when an insert shifts them. Added entries flash, updated values flash, and erased entries stay for one step **crossed out in red**. Unordered containers are **sorted by key** so a rehash doesn't make rows jump.
+- **Multiple test cases:** one per line (`nums = [...], target = 9`), or LeetCode's one-value-per-line format. A leading `Input:` is ignored. Expected outputs go one line per case. The code is **compiled once** and each case runs as its own process with its own trace. Each case gets a ✅/❌/⚠️ tab, and **the first failing case opens automatically**.
+- **Acceptance:** Two Sum (3 cases), Valid Anagram (with `erase`), Contains Duplicate, Group Anagrams, Contains Duplicate II (set window with `erase`), plus a LeetCode line-format sample. All 20 samples pass `npm run try`, and the panel was checked in headless Chrome.
+
+**Known gaps:**
+- Problems that accept answers in **any order** (Group Anagrams with `unordered_map`, for example) can show ❌ for a correct answer, because the comparison is exact.
+- Maps don't yet highlight which key was *looked up* (`count`/`find`); that needs read tracking, like the DP dependency arrows in Phase 8.
+- `pair` is shown as two cells.
 
 ---
 
