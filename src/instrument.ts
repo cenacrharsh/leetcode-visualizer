@@ -116,8 +116,8 @@ class Instrumenter {
     return `viz::step(${line}); `;
   }
 
-  private watch(name: string, type: string) {
-    return `viz::Watch viz_w${this.watchId++}(${cppString(name)}, ${cppString(type)}, ${name}); `;
+  watch(name: string, type: string, expr = name) {
+    return `viz::Watch viz_w${this.watchId++}(${cppString(name)}, ${cppString(type)}, ${expr}); `;
   }
 
   /** Watches for every variable a declaration (or parameter) introduces. */
@@ -141,10 +141,10 @@ class Instrumenter {
     return out;
   }
 
-  /** A function or lambda: push a frame, watch its parameters, instrument its body. */
-  instrumentFunction(name: string, params: Node | null, body: Node | null) {
+  /** A function or lambda: push a frame, watch its parameters (and `members`), instrument its body. */
+  instrumentFunction(name: string, params: Node | null, body: Node | null, members = '') {
     if (!body || body.type !== 'compound_statement') return;
-    this.rw.insert(body.startIndex + 1, ` viz::Frame viz_frame(${cppString(name)}); ${this.paramWatches(params)}`);
+    this.rw.insert(body.startIndex + 1, ` viz::Frame viz_frame(${cppString(name)}); ${members}${this.paramWatches(params)}`);
     this.blockChildren(body);
   }
 
@@ -296,43 +296,54 @@ export interface MethodInfo {
   params: Param[];
 }
 
-function findSolutionMethod(root: Node): MethodInfo {
-  const cls = root.descendantsOfType(['class_specifier', 'struct_specifier']).find((c) => c?.childForFieldName('name')?.text === 'Solution');
-  if (!cls) throw new UserError('parse', 'Could not find `class Solution` in the pasted code.');
-  const body = cls.childForFieldName('body');
-  let isPublic = cls.type === 'struct_specifier';
-  let fallback: MethodInfo | undefined;
-  for (const c of body?.namedChildren ?? []) {
-    if (!c) continue;
-    if (c.type === 'access_specifier') {
-      isPublic = c.text.startsWith('public');
-      continue;
-    }
-    if (c.type !== 'function_definition') continue;
-    const fd = functionDeclarator(c.childForFieldName('declarator'));
-    const name = fd?.childForFieldName('declarator')?.text ?? '';
-    if (!name || name === 'Solution' || name.startsWith('~')) continue;
-    const params: Param[] = [];
-    for (const p of fd?.childForFieldName('parameters')?.namedChildren ?? []) {
-      if (!p || !p.type.includes('parameter_declaration')) continue;
-      const d = p.childForFieldName('declarator');
-      const suffix = declaratorSuffix(d);
-      params.push({
-        type: normalizeType(p.childForFieldName('type')?.text ?? ''),
-        pointer: suffix.includes('*'),
-        name: declaredNames(d)[0] ?? `arg${params.length}`,
-      });
-    }
-    const info: MethodInfo = {
-      name,
-      returnType: normalizeType(c.childForFieldName('type')?.text ?? 'void') + (declaratorSuffix(c.childForFieldName('declarator')).includes('*') ? '*' : ''),
-      params,
-    };
-    if (isPublic) return info;
-    fallback ??= info;
+/** Name, parameters and return type of a method defined inside a class body. */
+function methodInfo(fn: Node): MethodInfo | undefined {
+  const fd = functionDeclarator(fn.childForFieldName('declarator'));
+  const name = fd?.childForFieldName('declarator')?.text ?? '';
+  if (!name) return undefined;
+  const params: Param[] = [];
+  for (const p of fd?.childForFieldName('parameters')?.namedChildren ?? []) {
+    if (!p || !p.type.includes('parameter_declaration')) continue;
+    const d = p.childForFieldName('declarator');
+    params.push({
+      type: normalizeType(p.childForFieldName('type')?.text ?? ''),
+      pointer: declaratorSuffix(d).includes('*'),
+      name: declaredNames(d)[0] ?? `arg${params.length}`,
+    });
   }
-  if (fallback) return fallback;
-  throw new UserError('parse', 'Found `class Solution`, but no method to call in it.');
+  const returnType = fn.childForFieldName('type')
+    ? normalizeType(fn.childForFieldName('type')!.text) + (declaratorSuffix(fn.childForFieldName('declarator')).includes('*') ? '*' : '')
+    : ''; // constructors have no return type
+  return { name, returnType, params };
+}
+
+/** Methods of a class body, with whether each one is public. */
+function classMethods(cls: Node): { info: MethodInfo; isPublic: boolean }[] {
+  let isPublic = cls.type === 'struct_specifier';
+  const out: { info: MethodInfo; isPublic: boolean }[] = [];
+  for (const c of cls.childForFieldName('body')?.namedChildren ?? []) {
+    if (c?.type === 'access_specifier') isPublic = c.text.startsWith('public');
+    else if (c?.type === 'function_definition') {
+      const info = methodInfo(c);
+      if (info) out.push({ info, isPublic });
+    }
+  }
+  return out;
+}
+
+const classesIn = (root: Node) =>
+  new Map(
+    root
+      .descendantsOfType(['class_specifier', 'struct_specifier'])
+      .filter((c) => c?.childForFieldName('body') && c.childForFieldName('name'))
+      .map((c) => [c!.childForFieldName('name')!.text, c!] as const),
+  );
+
+function findSolutionMethod(cls: Node): MethodInfo {
+  const methods = classMethods(cls).filter((m) => m.info.name !== 'Solution' && !m.info.name.startsWith('~'));
+  const pick = methods.find((m) => m.isPublic) ?? methods[0];
+  if (!pick) throw new UserError('parse', 'Found `class Solution`, but no method to call in it.');
+  return pick.info;
 }
 
 function normalizeType(t: string): string {
@@ -354,7 +365,7 @@ export function parseCases(input: string, params: Param[]): TestCase[] {
   if (params.length === 0) return [{ text: '', args: [] }];
   const lines = input
     .split('\n')
-    .map((l) => l.replace(/^\s*Input:\s*/i, '').trim())
+    .map((l) => l.replace(/^\s*Input:?\s*/i, '').trim())
     .filter(Boolean);
   const expected = params.map((p) => p.name).join(', ');
   if (lines.length === 0) throw new UserError('input', `No input given. Expected values for: ${expected}.`);
@@ -490,6 +501,68 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
   return lines.join('\n');
 }
 
+/** Arguments of one call, declared as locals (so non-const reference parameters work). */
+function argDecls(m: MethodInfo, args: Json[], prefix: string): string {
+  const ptr = m.params.find((p) => p.pointer);
+  if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet. ListNode/TreeNode inputs come in Phase 5/6.`);
+  if (args.length !== m.params.length) {
+    throw new UserError('input', `\`${m.name}\` takes ${m.params.length} argument(s) (${m.params.map((p) => p.name).join(', ')}), got ${args.length}.`);
+  }
+  return m.params.map((p, i) => `${p.type} ${prefix}${i} = ${toCpp(args[i], p.type, `${m.name}: ${p.name}`)}; `).join('');
+}
+
+/**
+ * Design problems (MinStack, LRUCache, ...). Each test case is LeetCode's two lines:
+ * the operations (`["MinStack","push",...]`, the first one is the class) and their arguments (`[[],[-2],...]`).
+ * Every operation writes one output, so the result is LeetCode's `[null,null,-3,...]`.
+ */
+function designHarness(classes: Map<string, Node>, cases: TestCase[]): string {
+  const lines = ['int main(int argc, char** argv) {', '  viz::begin();', '  switch (argc > 1 ? std::atoi(argv[1]) : 0) {'];
+  cases.forEach((c, k) =>
+    inCase(k, cases.length, () => {
+      const [ops, args] = c.args;
+      if (!Array.isArray(ops) || !ops.every((o) => typeof o === 'string') || !Array.isArray(args) || !args.every(Array.isArray)) {
+        throw new UserError('input', 'Design problems take two lines: the operations (["MinStack","push",...]) and their arguments ([[],[-2],...]).');
+      }
+      if (ops.length !== args.length) throw new UserError('input', `${ops.length} operations but ${args.length} argument lists.`);
+      const clsName = ops[0] as string;
+      const cls = classes.get(clsName);
+      if (!cls) throw new UserError('input', `The first operation should be the class to create; there is no class \`${clsName}\` in the code.`);
+      const methods = new Map(classMethods(cls).map((m) => [m.info.name, m.info]));
+      const ctor = methods.get(clsName) ?? { name: clsName, returnType: '', params: [] };
+
+      lines.push(`  case ${k}: {`);
+      lines.push(`    ${argDecls(ctor, args[0] as Json[], 'viz_c')}${clsName} viz_obj${ctor.params.length ? `(${ctor.params.map((_, i) => `viz_c${i}`).join(', ')})` : ''};`);
+      lines.push('    viz::outVoid();');
+      for (let i = 1; i < ops.length; i++) {
+        const m = methods.get(ops[i] as string);
+        if (!m) throw new UserError('input', `\`${clsName}\` has no method \`${ops[i]}\` (operation ${i + 1}).`);
+        const call = `viz_obj.${m.name}(${m.params.map((_, j) => `viz_a${j}`).join(', ')})`;
+        lines.push(`    { ${argDecls(m, args[i] as Json[], 'viz_a')}${m.returnType === 'void' ? `${call}; viz::outVoid();` : `viz::out(${call});`} }`);
+      }
+      lines.push('    viz::outDone();', '    break;', '  }');
+    }),
+  );
+  lines.push('  }', '  return 0;', '}');
+  return lines.join('\n');
+}
+
+/** Watches for a class's data members, added to each of its methods' frames. */
+function memberWatches(ins: Instrumenter, cls: Node, inStaticMethod: boolean): string {
+  let out = '';
+  for (const f of cls.childForFieldName('body')?.namedChildren ?? []) {
+    if (f?.type !== 'field_declaration') continue;
+    const isStatic = f.namedChildren.some((c) => c?.type === 'storage_class_specifier' && c.text === 'static');
+    if (inStaticMethod && !isStatic) continue;
+    const type = f.childForFieldName('type')?.text.replace(/\s+/g, ' ') ?? 'auto';
+    for (const d of f.childrenForFieldName('declarator')) {
+      if (!d || functionDeclarator(d)) continue; // a method prototype
+      for (const name of declaredNames(d)) out += ins.watch(name, `${type}${declaratorSuffix(d)} · member`, isStatic ? name : `this->${name}`);
+    }
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
@@ -497,7 +570,6 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
 export interface Prepared {
   source: string; // full main.cpp
   defines: string[];
-  method: MethodInfo;
   cases: TestCase[];
   hints: VizHints;
 }
@@ -508,53 +580,121 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   if (!tree) throw new UserError('parse', 'Could not parse the code.');
   const root = tree.rootNode;
 
-  const method = findSolutionMethod(root);
-  const cases = parseCases(input, method.params);
+  // `class Solution` → call its method; otherwise it's a design problem (MinStack, LRUCache, ...).
+  const classes = classesIn(root);
+  const solution = classes.get('Solution');
+  let main: string;
+  let cases: TestCase[];
+  if (solution) {
+    const method = findSolutionMethod(solution);
+    cases = parseCases(input, method.params);
+    main = harness(method, cases);
+  } else {
+    if (classes.size === 0) throw new UserError('parse', 'Could not find `class Solution` (or a design-problem class) in the pasted code.');
+    const designParams: Param[] = ['operations', 'arguments'].map((name) => ({ name, type: '', pointer: false }));
+    cases = parseCases(input, designParams);
+    main = designHarness(classes, cases);
+  }
 
   const ins = new Instrumenter();
   for (const fn of root.descendantsOfType('function_definition')) {
     if (!fn) continue;
     const fd = functionDeclarator(fn.childForFieldName('declarator'));
-    ins.instrumentFunction(fd?.childForFieldName('declarator')?.text ?? 'fn', fd?.childForFieldName('parameters') ?? null, fn.childForFieldName('body'));
+    const cls = fn.parent?.type === 'field_declaration_list' ? fn.parent.parent : null;
+    const isStatic = fn.namedChildren.some((c) => c?.type === 'storage_class_specifier' && c.text === 'static');
+    const members = cls ? memberWatches(ins, cls, isStatic) : '';
+    ins.instrumentFunction(fd?.childForFieldName('declarator')?.text ?? 'fn', fd?.childForFieldName('parameters') ?? null, fn.childForFieldName('body'), members);
   }
 
-  const userTypes = new Set(
-    root
-      .descendantsOfType(['struct_specifier', 'class_specifier'])
-      .filter((s) => s?.childForFieldName('body'))
-      .map((s) => s!.childForFieldName('name')?.text),
-  );
   const defines = [];
-  if (userTypes.has('ListNode')) defines.push('VIZ_USER_LISTNODE');
-  if (userTypes.has('TreeNode')) defines.push('VIZ_USER_TREENODE');
+  if (classes.has('ListNode')) defines.push('VIZ_USER_LISTNODE');
+  if (classes.has('TreeNode')) defines.push('VIZ_USER_TREENODE');
 
-  const source = ['#include "viz.hpp"', '#line 1 "solution.cpp"', ins.rw.apply(code), '#line 1 "harness.cpp"', harness(method, cases), ''].join('\n');
+  const source = ['#include "viz.hpp"', '#line 1 "solution.cpp"', ins.rw.apply(code), '#line 1 "harness.cpp"', main, ''].join('\n');
   const hints = inferHints(root, code);
   tree.delete();
-  return { source, defines, method, cases, hints };
+  return { source, defines, cases, hints };
 }
 
 const COMPARISON = new Set(['<', '<=', '>', '>=', '==', '!=']);
+const ELEMENT_ACCESS = new Set(['top', 'back', 'front']);
+
+/** `X.method(...)` → [X, method], when X is a plain identifier. */
+function memberCall(call: Node | null): [string, string] | undefined {
+  const fn = call?.childForFieldName('function');
+  const obj = fn?.childForFieldName('argument');
+  const field = fn?.childForFieldName('field');
+  if (fn?.type !== 'field_expression' || obj?.type !== 'identifier' || !field) return undefined;
+  return [obj.text, field.text];
+}
 
 /**
- * How to draw arrays and grids, guessed from how the code indexes them:
+ * How to draw arrays, grids and containers, guessed from how the code uses them:
  * - pointers: identifiers used inside `arr[...]`, plus variables compared with or set from
  *   `arr.size()` (so `hi = nums.size() - 1` is a pointer on nums even if only `nums[mid]` is read).
  * - cursors: `(row, col)` identifier pairs used as `grid[row][col]`.
- * `// @viz pointers(arr: a, b)` and `// @viz window(arr: a, b)` override the guesses.
+ * - kinds: a vector/string used with push_back + pop_back and never indexed is a stack.
+ * - stores: containers whose elements are indexes into an array: `temps[st.top()]`, or
+ *   `int j = st.top(); ... temps[j]`.
+ * `// @viz pointers(arr: a, b)`, `// @viz window(arr: a, b)` and `// @viz stack(x)` / `queue(x)` / `array(x)`
+ * override the guesses.
  */
 function inferHints(root: Node, code: string): VizHints {
   const pointers: Record<string, Set<string>> = {};
   const cursors: Record<string, Map<string, [string, string]>> = {};
+  const stores: Record<string, Set<string>> = {};
+  const methodsOn: Record<string, Set<string>> = {};
+  const aliases = new Map<string, string>(); // `int j = st.top();`  →  j → st
+  const subscripted = new Set<string>();
   const addPointer = (arr: string, id: string) => (pointers[arr] ??= new Set()).add(id);
   const identifiers = (n: Node | null) => (n?.descendantsOfType('identifier') ?? []).flatMap((x) => (x ? [x.text] : []));
+
+  for (const call of root.descendantsOfType('call_expression')) {
+    const mc = memberCall(call);
+    if (!call || !mc) continue;
+    const [obj, method] = mc;
+    (methodsOn[obj] ??= new Set()).add(method);
+    if (ELEMENT_ACCESS.has(method) && call.parent?.type === 'init_declarator') {
+      const alias = declaredNames(call.parent)[0];
+      if (alias) aliases.set(alias, obj);
+    }
+    if (method !== 'size' && method !== 'length') continue;
+
+    // `x = arr.size() - 1`, `x < arr.size()`  →  x is a pointer on arr.
+    // (`int n = arr.size()` is a length, not an index: assignments only count with a `- …`.)
+    let child: Node = call;
+    let p = call.parent;
+    let minus = false;
+    while (p && (p.type === 'parenthesized_expression' || p.type === 'cast_expression' || (p.type === 'binary_expression' && ['+', '-'].includes(p.childForFieldName('operator')?.text ?? '')))) {
+      if (p.type === 'binary_expression' && p.childForFieldName('operator')?.text === '-') minus = true;
+      child = p;
+      p = p.parent;
+    }
+    let id: string | undefined;
+    if (p?.type === 'init_declarator' && minus) id = declaredNames(p)[0];
+    else if (p?.type === 'assignment_expression' && minus) id = p.childForFieldName('left')?.type === 'identifier' ? p.childForFieldName('left')!.text : undefined;
+    else if (p?.type === 'binary_expression' && COMPARISON.has(p.childForFieldName('operator')?.text ?? '')) {
+      const left = p.childForFieldName('left');
+      const other = left?.id === child.id ? p.childForFieldName('right') : left;
+      if (other?.type === 'identifier') id = other.text;
+    }
+    if (id) addPointer(obj, id);
+  }
 
   for (const sub of root.descendantsOfType('subscript_expression')) {
     if (!sub) continue;
     const arr = sub.childForFieldName('argument');
     const indices = sub.childForFieldName('indices');
     if (arr?.type === 'identifier') {
+      subscripted.add(arr.text);
       identifiers(indices).forEach((id) => addPointer(arr.text, id));
+      // temps[st.top()] / nums[dq.front()]  or  temps[j] with j = st.top()
+      for (const call of indices?.descendantsOfType('call_expression') ?? []) {
+        const mc = memberCall(call);
+        if (mc && ELEMENT_ACCESS.has(mc[1])) (stores[mc[0]] ??= new Set()).add(arr.text);
+      }
+      const only = indices?.namedChildren.length === 1 ? indices.namedChildren[0] : null;
+      if (only?.type === 'identifier' && aliases.has(only.text)) (stores[aliases.get(only.text)!] ??= new Set()).add(arr.text);
     } else if (arr?.type === 'subscript_expression') {
       const grid = arr.childForFieldName('argument');
       const row = identifiers(arr.childForFieldName('indices'))[0];
@@ -563,33 +703,17 @@ function inferHints(root: Node, code: string): VizHints {
     }
   }
 
-  // `x = arr.size() - 1`, `int x = arr.size()`, `x < arr.size()`  →  x is a pointer on arr
-  for (const call of root.descendantsOfType('call_expression')) {
-    const fn = call?.childForFieldName('function');
-    const obj = fn?.childForFieldName('argument');
-    const field = fn?.childForFieldName('field')?.text;
-    if (!call || fn?.type !== 'field_expression' || obj?.type !== 'identifier' || (field !== 'size' && field !== 'length')) continue;
-    let child: Node = call;
-    let p = call.parent;
-    while (p && (p.type === 'parenthesized_expression' || p.type === 'cast_expression' || (p.type === 'binary_expression' && ['+', '-'].includes(p.childForFieldName('operator')?.text ?? '')))) {
-      child = p;
-      p = p.parent;
-    }
-    let id: string | undefined;
-    if (p?.type === 'init_declarator') id = declaredNames(p)[0];
-    else if (p?.type === 'assignment_expression') id = p.childForFieldName('left')?.type === 'identifier' ? p.childForFieldName('left')!.text : undefined;
-    else if (p?.type === 'binary_expression' && COMPARISON.has(p.childForFieldName('operator')?.text ?? '')) {
-      const left = p.childForFieldName('left');
-      const other = left?.id === child.id ? p.childForFieldName('right') : left;
-      if (other?.type === 'identifier') id = other.text;
-    }
-    if (id) addPointer(obj.text, id);
+  const kinds: VizHints['kinds'] = {};
+  for (const [name, methods] of Object.entries(methodsOn)) {
+    if (methods.has('pop_back') && !subscripted.has(name)) kinds[name] = 'stack';
   }
 
   const hints: VizHints = {
     pointers: Object.fromEntries(Object.entries(pointers).map(([k, v]) => [k, [...v]])),
     cursors: Object.fromEntries(Object.entries(cursors).map(([k, v]) => [k, [...v.values()]])),
     windows: {},
+    kinds,
+    stores: Object.fromEntries(Object.entries(stores).map(([k, v]) => [k, [...v]])),
   };
   for (const m of code.matchAll(/@viz\s+pointers\(\s*(\w+)\s*:\s*([^)]*)\)/g)) {
     hints.pointers[m[1]] = m[2].split(',').map((x) => x.trim()).filter(Boolean);
@@ -597,6 +721,9 @@ function inferHints(root: Node, code: string): VizHints {
   for (const m of code.matchAll(/@viz\s+window\(\s*(\w+)\s*:\s*(\w+)\s*,\s*(\w+)\s*\)/g)) {
     hints.windows[m[1]] = [m[2], m[3]];
     hints.pointers[m[1]] = [...new Set([...(hints.pointers[m[1]] ?? []), m[2], m[3]])];
+  }
+  for (const m of code.matchAll(/@viz\s+(stack|queue|array)\(\s*(\w+)\s*\)/g)) {
+    hints.kinds[m[2]] = m[1] as 'stack' | 'queue' | 'array';
   }
   return hints;
 }

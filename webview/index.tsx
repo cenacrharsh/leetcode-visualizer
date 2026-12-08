@@ -18,34 +18,27 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
-// Phase 3: 2D grid with (row, col) cursors, through a recursive DFS.
+// Phase 4: a monotonic stack of indexes. Pops animate, and `temperatures` highlights which days are still on the stack.
 const DEFAULT_CODE = `class Solution {
 public:
-    int numIslands(vector<vector<char>>& grid) {
-        int islands = 0;
-        for (int i = 0; i < grid.size(); i++) {
-            for (int j = 0; j < grid[0].size(); j++) {
-                if (grid[i][j] == '1') {
-                    islands++;
-                    sink(grid, i, j);
-                }
+    vector<int> dailyTemperatures(vector<int>& temperatures) {
+        int n = temperatures.size();
+        vector<int> answer(n, 0);
+        stack<int> st;  // indexes of days still waiting for a warmer day
+        for (int i = 0; i < n; i++) {
+            while (!st.empty() && temperatures[i] > temperatures[st.top()]) {
+                int j = st.top();
+                st.pop();
+                answer[j] = i - j;
             }
+            st.push(i);
         }
-        return islands;
-    }
-
-    void sink(vector<vector<char>>& g, int r, int c) {
-        if (r < 0 || c < 0 || r >= g.size() || c >= g[0].size() || g[r][c] != '1') return;
-        g[r][c] = '0';
-        sink(g, r + 1, c);
-        sink(g, r - 1, c);
-        sink(g, r, c + 1);
-        sink(g, r, c - 1);
+        return answer;
     }
 };
 `;
-const DEFAULT_INPUT = 'grid = [["1","1","0","0","0"],["1","1","0","0","0"],["0","0","1","0","0"],["0","0","0","1","1"]]\ngrid = [["1","1","1"],["0","1","0"],["1","1","1"]]';
-const DEFAULT_EXPECTED = '3\n1';
+const DEFAULT_INPUT = 'temperatures = [73,74,75,71,69,72,76,73]\ntemperatures = [30,40,50,60]';
+const DEFAULT_EXPECTED = '[1,1,4,2,1,1,0,0]\n[1,1,1,0]';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
@@ -208,7 +201,7 @@ function App() {
             prev={prev}
             stepKey={idx}
             crashed={!!current?.error && atEnd}
-            hints={run?.hints ?? { pointers: {}, cursors: {}, windows: {} }}
+            hints={run?.hints ?? { pointers: {}, cursors: {}, windows: {}, kinds: {}, stores: {} }}
             pinned={pinned}
             hidden={hidden}
             onPin={(n) => setPinned((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]))}
@@ -358,7 +351,7 @@ function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame;
             <button className={cls('icon', p.pinned.includes(v.n) && 'on')} title="Pin to top" onClick={() => p.onPin(v.n)}>📌</button>
             <button className="icon" title="Hide" onClick={() => p.onHide(v.n)}>✕</button>
           </div>
-          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
+          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} prevFrame={p.prevFrame} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
         </div>
       ))}
     </div>

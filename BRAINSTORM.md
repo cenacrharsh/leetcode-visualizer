@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–3 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08), [§13](#13-phase-2-status-2026-12-08) and [§14](#14-phase-3-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
+> Status: **Phases 0–4 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§15](#15-phase-4-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
 ---
 
@@ -412,6 +412,26 @@ All the original open questions are answered (decisions #1–#24). New, smaller 
 - **In deep recursion** (DFS on a grid), every frame shows the full grid, which takes a lot of vertical space. Collapsing inactive frames belongs with the call-stack work in Phase 6/7.
 - Windows are inclusive (`[l, r]`); half-open windows (`[l, r)`) are shaded one cell too wide.
 - 3D containers are shown as text.
+
+## 15. Phase 4 status (2026-12-08)
+
+**Built:** stacks, queues, deques, monotonic stacks, and design problems.
+
+- **Tagged in the trace:** `{"$stack": [bottom…top]}`, `{"$queue": [front…back]}`, `{"$deque": […]}`, and `{"$heap": […]}` for `priority_queue` (drawn as its array until Phase 9).
+- **Stack view:** a vertical column with `top`. Pushes drop in; popped elements stay one step as ghosts lifting out. **Queue/deque view:** a horizontal lane with `front`/`back`. Each step is matched against the previous one (what was removed at the front or back, what was added), so dequeued elements slide out of the front.
+- **Hand-rolled stacks:** a `vector`/`string` used with `push_back` + `pop_back` and never indexed is drawn as a stack. Overrides: `// @viz stack(x)` / `queue(x)` / `array(x)`.
+- **Monotonic stack view:** when a container holds indexes into an array (`temps[st.top()]`, or `int j = st.top(); … temps[j]`), each element shows `arr[x]`, and the array tints the indexes on the stack and outlines in red the ones **popped because of the current element**.
+- **Design problems** (decided here because Min Stack is an acceptance problem): if there is no `class Solution`, the input is LeetCode's two lines (operations + arguments). Each operation produces one output, giving `[null,null,-3,…]`. **Class member variables are watched in every method** (marked `· member`), for `Solution` classes too.
+- **Safety:** each variable is capped at 1,500 serialized elements per step, so a big `dp` table can't flood the trace.
+- **Fix:** `int n = arr.size()` is a length, not an index. Only `size() - …` or a comparison makes a pointer (Daily Temperatures showed a stray `n=8` arrow).
+- **Dev:** `dev/preview.html?…&speed=off` gives screenshots of the settled state (headless Chrome doesn't advance CSS animations).
+- **Acceptance:** Valid Parentheses, Daily Temperatures, Min Stack (design), Sliding Window Maximum (deque of indexes), plus RecentCounter (design + queue) and Remove Adjacent Duplicates (string used as a stack). All 31 samples pass.
+- **Starter example:** Daily Temperatures.
+
+**Known gaps:**
+- The queue/deque match is a heuristic. With repeated values, an ambiguous step can be animated as a removal from the other end.
+- In design problems, steps exist only inside method calls, so there is nothing to see between operations.
+- Out-of-class method definitions (`int Foo::bar() {…}`) don't get member watches.
 ---
 
 ## Q&A notes

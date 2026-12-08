@@ -29,8 +29,8 @@ That produces `leetcode-visualizer-0.0.1.vsix`. In VS Code: Extensions view → 
 
 ## Using it
 
-1. Paste the whole `class Solution { ... };` (`#include <bits/stdc++.h>` and `using namespace std;` are fine either way).
-2. Test cases in LeetCode style, one per line: `nums = [2,7,11,15], target = 9`. LeetCode's own testcase format (one value per line) works too, and a leading `Input:` copied from a problem is ignored.
+1. Paste the whole `class Solution { ... };` (`#include <bits/stdc++.h>` and `using namespace std;` are fine either way). For **design problems** (Min Stack, LRU Cache, …) paste the class itself, e.g. `class MinStack { ... };`.
+2. Test cases in LeetCode style, one per line: `nums = [2,7,11,15], target = 9`. LeetCode's own testcase format (one value per line) works too, and a leading `Input:` copied from a problem is ignored. Design problems use LeetCode's two lines per case: `["MinStack","push","getMin"]` then `[[],[-2],[]]`. The output is LeetCode's `[null,null,-2]`.
 3. Optional: the expected outputs, one line per test case, e.g. `[0,1]`.
 4. **▶ Run & Record**. Each test case gets a ✅/❌ tab, and the first failing one opens automatically. Step with ◀ ▶ (or ← → keys), drag the slider, or press ▷ / Space to play.
 
@@ -43,14 +43,18 @@ Inside the solution, everything is recorded. These get a visual view:
 | `vector<vector<T>>` | A grid with row/column numbers. Every `grid[r][c]` index pair in the code is a cursor box that moves around the grid. |
 | `map`, `unordered_map` (and `multimap`) | Key → value table. Unordered maps are sorted by key so rows don't jump around. |
 | `set`, `unordered_set` (and `multiset`) | A row of cells |
+| `stack` (and a `vector`/`string` used with `push_back` + `pop_back`) | A vertical column with `top`. Pushes drop in, pops lift out. |
+| `queue`, `deque` | A horizontal lane with `front` / `back`. Dequeued elements slide out of the front. |
+| A stack/queue of **indexes** (`temps[st.top()]`) | Each element also shows the array value. On the array, indexes on the stack are tinted and the ones just popped are outlined in red (monotonic stacks). |
 
-`pair` and `stack`/`queue`/`priority_queue` are shown as text for now (see the roadmap in `BRAINSTORM.md`).
+`priority_queue` is shown as its heap array for now, and `pair` as two cells (see the roadmap in `BRAINSTORM.md`). Class member variables are shown in every method (marked `· member`).
 
 An index outside the array (like `i == n` when a loop ends) is drawn grey and dashed. It turns red only on the step where the run crashed.
 
 **Overrides:** if the guesses are wrong, add a comment anywhere in the code:
 - `// @viz pointers(nums: l, r)`: these variables are the arrows on `nums`
 - `// @viz window(nums: a, b)`: shade `nums[a..b]`
+- `// @viz stack(x)` / `// @viz queue(x)` / `// @viz array(x)`: how to draw a vector or string `x`
 
 **Settings:** `leetcodeViz.stepCap` (default 10000) and `leetcodeViz.timeoutMs` (default 5000).
 
@@ -61,7 +65,7 @@ An index outside the array (like `i == n` when a loop ends) is drawn grey and da
 | `npm run build` / `npm run watch` | Build `dist/` (extension, webview, CLI) |
 | `npm run typecheck` | TypeScript check |
 | `npm run try` | Run every `samples/*.cpp` through the full pipeline and check the results |
-| `node dist/try.js --dump samples/07-binary-search.cpp` then open `dev/preview.html?autorun&step=5` | Preview the panel in a browser with a recorded run |
+| `node dist/try.js --dump samples/07-binary-search.cpp` then open `dev/preview.html?autorun&step=5&speed=off` | Preview the panel in a browser with a recorded run (`speed=off` for screenshots) |
 
 Each sample's header comments say what to expect (`// input:` and `// expected:` once per test case, `// expect-error: runtime`, …).
 

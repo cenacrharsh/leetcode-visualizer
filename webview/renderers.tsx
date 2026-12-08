@@ -32,8 +32,40 @@ const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.ever
 /** vector<vector<T>> of simple values (rows may differ in length). */
 const isGrid = (v: Json | undefined): v is Cell[][] => Array.isArray(v) && v.length > 0 && v.every((row) => isCells(row) && Array.isArray(row));
 
-export function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; hints: VizHints; stepKey: number; crashed: boolean }) {
+type SeqKind = 'stack' | 'queue' | 'deque';
+
+/** Stacks, queues and deques: tagged containers, or plain vectors/strings the hints say are used as one. */
+function seqOf(v: TraceVar | undefined, hints: VizHints): { kind: SeqKind; items: Json[] } | undefined {
+  if (!v) return undefined;
+  if (isObj(v.v)) {
+    for (const [tag, kind] of [['$stack', 'stack'], ['$queue', 'queue'], ['$deque', 'deque'], ['$seq', 'deque']] as const) {
+      if (Array.isArray(v.v[tag])) return { kind, items: v.v[tag] as Json[] };
+    }
+    return undefined;
+  }
+  const kind = hints.kinds[v.n];
+  if (kind !== 'stack' && kind !== 'queue') return undefined;
+  if (Array.isArray(v.v)) return { kind, items: v.v };
+  if (typeof v.v === 'string') return { kind, items: [...v.v] };
+  return undefined;
+}
+
+/** Elements of a container as a list (for "which indexes are on the stack"). */
+const elementsOf = (v: TraceVar | undefined, hints: VizHints): Json[] => seqOf(v, hints)?.items ?? (Array.isArray(v?.v) ? v!.v : []);
+
+export function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; prevFrame?: TraceFrame; hints: VizHints; stepKey: number; crashed: boolean }) {
   const { v, prev } = p;
+  const seq = seqOf(v, p.hints);
+  if (seq) {
+    const props = { items: seq.items, prev: seqOf(prev, p.hints)?.items, sub: storedValue(v.n, p.frame, p.hints), stepKey: p.stepKey };
+    return seq.kind === 'stack' ? <StackView {...props} /> : <LaneView kind={seq.kind} {...props} />;
+  }
+  if (isObj(v.v) && Array.isArray(v.v.$heap)) {
+    // priority_queue: its heap array for now; the tree view comes in Phase 9
+    const items = v.v.$heap as Json[];
+    const before = isObj(prev?.v) && Array.isArray(prev.v.$heap) ? (prev.v.$heap as Json[]) : undefined;
+    if (isCells(items)) return <ArrayView items={items} prev={isCells(before) ? before : undefined} ptrs={[]} stepKey={p.stepKey} crashed={false} />;
+  }
   if (isMap(v.v)) {
     return <MapView value={v.v} prev={isMap(prev?.v) ? prev.v : undefined} stepKey={p.stepKey} />;
   }
@@ -43,12 +75,12 @@ export function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; 
   if (isGrid(v.v)) {
     return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} stepKey={p.stepKey} crashed={p.crashed} />;
   }
-  const { ptrs, window } = arrayMarks(v.n, p.frame, p.hints);
+  const marks = arrayMarks(v.n, p.frame, p.prevFrame, p.hints);
   if (isCells(v.v)) {
-    return <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} ptrs={ptrs} window={window} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} {...marks} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   if (typeof v.v === 'string' && /string/.test(v.t)) {
-    return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} ptrs={ptrs} window={window} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} {...marks} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   const changed = prev !== undefined && JSON.stringify(prev.v) !== JSON.stringify(v.v);
   return (
@@ -81,11 +113,19 @@ const WINDOW_PAIRS: [string, string][] = [
   ['start', 'end'],
 ];
 
+interface ArrayMarks {
+  ptrs: Ptr[];
+  window?: [number, number];
+  members?: Set<number>; // indexes currently held by a container that stores indexes into this array
+  evicted?: Set<number>; // indexes that container dropped since the previous step
+}
+
 /**
- * Pointer arrows on an array (integer variables of this frame used as its indexes, see inferHints)
- * and the window between a pair of them, if any (`// @viz window(...)` first, then WINDOW_PAIRS).
+ * Pointer arrows on an array (integer variables of this frame used as its indexes, see inferHints),
+ * the window between a pair of them, if any (`// @viz window(...)` first, then WINDOW_PAIRS), and
+ * which of its indexes sit in a stack/queue that stores indexes into it (monotonic stacks).
  */
-function arrayMarks(arr: string, frame: TraceFrame, hints: VizHints): { ptrs: Ptr[]; window?: [number, number] } {
+function arrayMarks(arr: string, frame: TraceFrame, prevFrame: TraceFrame | undefined, hints: VizHints): ArrayMarks {
   const names = new Set(hints.pointers[arr] ?? []);
   let window: [number, number] | undefined;
   for (const [a, b] of hints.windows[arr] ? [hints.windows[arr]] : WINDOW_PAIRS) {
@@ -101,7 +141,26 @@ function arrayMarks(arr: string, frame: TraceFrame, hints: VizHints): { ptrs: Pt
     const index = intVar(frame, name);
     if (index !== undefined) ptrs.push({ name, index });
   }
-  return { ptrs, window };
+  let members: Set<number> | undefined;
+  let evicted: Set<number> | undefined;
+  for (const [container, arrays] of Object.entries(hints.stores)) {
+    if (!arrays.includes(arr)) continue;
+    const ints = (f?: TraceFrame) => elementsOf(f?.vars.findLast((x) => x.n === container), hints).filter((x): x is number => typeof x === 'number');
+    members = new Set(ints(frame));
+    if (prevFrame) evicted = new Set(ints(prevFrame).filter((i) => !members!.has(i)));
+    break;
+  }
+  return { ptrs, window, members, evicted };
+}
+
+/** For a container storing indexes into an array: shows `arr[x]` under each element x. */
+function storedValue(container: string, frame: TraceFrame, hints: VizHints): ((x: Json) => string | undefined) | undefined {
+  for (const arrName of hints.stores[container] ?? []) {
+    const arr = frame.vars.findLast((x) => x.n === arrName)?.v;
+    if (!isCells(arr)) continue;
+    return (x) => (typeof x === 'number' && x >= 0 && x < arr.length ? `${arrName}[${x}] = ${fmtCell(arr[x])}` : undefined);
+  }
+  return undefined;
 }
 
 const CW = 44; // cell width
@@ -109,7 +168,7 @@ const CH = 34; // cell height
 const IDX = 20; // index label row
 const PTR = 26; // height of one pointer row
 
-function ArrayView(p: { items: Cell[]; prev?: Cell[]; ptrs: Ptr[]; window?: [number, number]; stepKey: number; crashed: boolean }) {
+function ArrayView(p: { items: Cell[]; prev?: Cell[]; stepKey: number; crashed: boolean } & ArrayMarks) {
   const n = p.items.length;
   const levels = new Map<number, number>();
   const placed = p.ptrs.map((ptr) => {
@@ -134,7 +193,7 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; ptrs: Ptr[]; window?: [num
         {p.items.map((x, i) => {
           const changed = p.prev !== undefined && (i >= p.prev.length || p.prev[i] !== x);
           return (
-            <g key={changed ? `${i}-${p.stepKey}` : `${i}`} className={cls('cell', changed && 'changed')} transform={`translate(${i * CW}, 0)`}>
+            <g key={changed ? `${i}-${p.stepKey}` : `${i}`} className={cls('cell', changed && 'changed', p.members?.has(i) && 'member', p.evicted?.has(i) && 'evicted')} transform={`translate(${i * CW}, 0)`}>
               <rect width={CW} height={CH} />
               <text x={CW / 2} y={CH / 2}>{fmtCell(x)}</text>
               <text className="idx" x={CW / 2} y={CH + 10}>{i}</text>
@@ -342,6 +401,143 @@ function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; s
             <text className="cursor-label" x={3} y={7 + cur.k * 9}>{cur.oob ? `${cur.name}=${cur.row},${cur.col}` : cur.name}</text>
           </g>
         ))}
+      </g>
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Stacks (vertical, top at the top) and queues/deques (horizontal, front at the left)
+// ---------------------------------------------------------------------------
+
+/**
+ * How the previous contents map onto the current ones: prev[a .. a+L) == cur[f .. f+L).
+ * Everything else in prev was removed and everything else in cur was added.
+ * A stack only changes at the top; a queue adds at the back and removes at the front.
+ */
+function align(kind: SeqKind, prev: Json[] | undefined, cur: Json[]): { a: number; f: number; L: number } {
+  if (!prev) return { a: 0, f: 0, L: cur.length };
+  const P = prev.map((x) => JSON.stringify(x));
+  const C = cur.map((x) => JSON.stringify(x));
+  const run = (a: number, f: number) => {
+    let L = 0;
+    while (a + L < P.length && f + L < C.length && P[a + L] === C[f + L]) L++;
+    return L;
+  };
+  let best = { a: 0, f: 0, L: run(0, 0) };
+  if (kind === 'stack' || P.length * C.length > 4000) return best;
+  for (let a = 0; a <= P.length; a++) {
+    for (let f = 0; f <= (kind === 'queue' ? 0 : C.length); f++) {
+      const L = run(a, f);
+      const better = L > best.L || (L === best.L && (kind === 'queue' ? a > best.a : a + f < best.a + best.f));
+      if (better) best = { a, f, L };
+    }
+  }
+  return best;
+}
+
+const SH = 36; // stack/lane cell height (room for a sub-label)
+
+function SeqCell(p: { x: Json; w: number; sub?: string }) {
+  return (
+    <>
+      <title>{p.sub ?? fmt(p.x)}</title>
+      <rect width={p.w} height={SH} />
+      <text x={p.w / 2} y={p.sub ? SH / 2 - 6 : SH / 2}>{shorten(fmtCell(p.x), 24)}</text>
+      {p.sub && (
+        <text className="sub" x={p.w / 2} y={SH / 2 + 9}>
+          {shorten(p.sub.split(' = ')[1] ?? p.sub, 12)}
+        </text>
+      )}
+    </>
+  );
+}
+
+interface SeqProps {
+  items: Json[];
+  prev?: Json[];
+  sub?: (x: Json) => string | undefined;
+  stepKey: number;
+}
+
+const seqWidth = (xs: Json[], sub?: (x: Json) => string | undefined) =>
+  Math.max(CW, ...xs.map((x) => textWidth(shorten(fmtCell(x), 24))), ...xs.map((x) => textWidth(shorten(sub?.(x)?.split(' = ')[1] ?? '', 12)) - 6));
+
+function StackView(p: SeqProps) {
+  const { L } = align('stack', p.prev, p.items);
+  const popped = p.prev ? p.prev.slice(L) : [];
+  if (p.items.length === 0 && popped.length === 0) return <span className="scalar mono muted">empty stack</span>;
+  const total = p.items.length + popped.length;
+  const y = (pos: number) => (total - 1 - pos) * SH;
+  const w = seqWidth([...p.items, ...popped], p.sub);
+  const GUTTER = 34; // "top →"
+  return (
+    <svg className="viz stack" width={GUTTER + w + 2} height={total * SH + 2}>
+      <g transform={`translate(${GUTTER}, 1)`}>
+        {popped.map((x, k) => (
+          <g key={`g${L + k}-${p.stepKey}`} style={{ transform: `translate(0px, ${y(p.items.length + k)}px)` }}>
+            <g className="row removed popped">
+              <SeqCell x={x} w={w} sub={p.sub?.(x)} />
+            </g>
+          </g>
+        ))}
+        {p.items.map((x, j) => {
+          const added = !!p.prev && j >= L;
+          return (
+            <g key={`e${j}`} className="slide" style={{ transform: `translate(0px, ${y(j)}px)` }}>
+              <g key={added ? `a${p.stepKey}` : 'same'} className={cls('row', added && 'added pushed')}>
+                <SeqCell x={x} w={w} sub={p.sub?.(x)} />
+              </g>
+            </g>
+          );
+        })}
+        {p.items.length > 0 && (
+          <text key="top" className="slide end-label" style={{ transform: `translate(-6px, ${y(p.items.length - 1) + SH / 2}px)` }}>
+            top
+          </text>
+        )}
+      </g>
+    </svg>
+  );
+}
+
+function LaneView(p: SeqProps & { kind: SeqKind }) {
+  const { a, f, L } = align(p.kind, p.prev, p.items);
+  const removed = (p.prev ?? []).map((x, i) => ({ x, i })).filter(({ i }) => i < a || i >= a + L);
+  if (p.items.length === 0 && removed.length === 0) return <span className="scalar mono muted">empty {p.kind}</span>;
+  const pos = (prevIndex: number) => prevIndex - a + f; // where a removed element was, in current positions
+  const minPos = Math.min(0, ...removed.map((r) => pos(r.i)));
+  const maxPos = Math.max(p.items.length - 1, ...removed.map((r) => pos(r.i)));
+  const w = seqWidth([...p.items, ...removed.map((r) => r.x)], p.sub);
+  const shift = (a - f) * w; // kept elements slide this far left (dequeue) or right (push_front)
+  return (
+    <svg className="viz lane" width={(maxPos - minPos + 1) * w + 2} height={SH + 18}>
+      <g transform={`translate(${-minPos * w + 1}, 1)`}>
+        <g key={shift ? `s${p.stepKey}` : 'still'} className={shift ? 'shifting' : undefined} style={{ ['--shift' as string]: `${shift}px` }}>
+          {removed.map((r) => (
+            <g key={`g${r.i}-${p.stepKey}`} transform={`translate(${pos(r.i) * w}, 0)`}>
+              <g className="row removed">
+                <SeqCell x={r.x} w={w} sub={p.sub?.(r.x)} />
+              </g>
+            </g>
+          ))}
+          {p.items.map((x, j) => {
+            const added = !!p.prev && (j < f || j >= f + L);
+            return (
+              <g key={added ? `${j}-${p.stepKey}` : `${j}`} transform={`translate(${j * w}, 0)`}>
+                <g className={cls('row', added && 'added')}>
+                  <SeqCell x={x} w={w} sub={p.sub?.(x)} />
+                </g>
+              </g>
+            );
+          })}
+        </g>
+        {p.items.length > 0 && (
+          <>
+            <text className="idx" x={w / 2} y={SH + 10}>front</text>
+            {p.items.length > 1 && <text className="idx" x={(p.items.length - 1) * w + w / 2} y={SH + 10}>back</text>}
+          </>
+        )}
       </g>
     </svg>
   );

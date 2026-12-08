@@ -8,6 +8,7 @@
   --error: var(--vscode-errorForeground, #f14c4c);
   --ok: var(--vscode-testing-iconPassed, #73c991);
   --cell-bg: var(--vscode-editorWidget-background, #252526);
+  --member: rgba(55, 148, 255, 0.3);
 }
 
 * { box-sizing: border-box; }
@@ -117,10 +118,24 @@ svg.viz .row.updated .val rect { animation: flash-fill calc(var(--dur) * 2.5) ea
 svg.viz .row.removed rect { fill: transparent; stroke: var(--error); stroke-dasharray: 4 3; }
 svg.viz .row.removed text { fill: var(--error); text-decoration: line-through; }
 svg.viz .row.removed { animation: fade-out calc(var(--dur) * 3) ease-in forwards; }
+/* stacks / queues / deques */
+svg.viz text.sub { fill: var(--muted); font-size: 10px; }
+svg.viz .end-label { fill: var(--accent); font-size: 11px; font-weight: 700; text-anchor: end; }
+svg.viz .row.added { animation: appear var(--dur) ease-out; }
+svg.viz .row.pushed { animation: drop-in var(--dur) ease-out; }
+svg.viz .row.popped { animation: lift-out calc(var(--dur) * 2) ease-in forwards; }
+svg.viz .shifting { animation: shift-x var(--dur) ease-in-out; }
+/* monotonic stack: array indexes currently on the stack, and the ones just popped */
+svg.viz .cell.member rect { fill: var(--member); }
+svg.viz .cell.evicted rect { stroke: var(--error); stroke-width: 2; stroke-dasharray: 4 3; }
 
 @keyframes flash { from { background: var(--flash); } to { background: var(--cell-bg); } }
 @keyframes flash-fill { from { fill: var(--flash); } to { fill: var(--cell-bg); } }
 @keyframes fade-out { from { opacity: 1; } to { opacity: 0.35; } }
+@keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
+@keyframes lift-out { from { opacity: 1; transform: none; } to { opacity: 0.3; transform: translateY(-10px); } }
+@keyframes shift-x { from { transform: translateX(var(--shift)); } to { transform: none; } }
 
 /* ---------- test cases / controls / output ---------- */
 .cases { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

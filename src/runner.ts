@@ -38,7 +38,7 @@ function exec(file: string, args: string[], opts: { timeout: number; env?: NodeJ
 }
 
 export async function runSolution(code: string, input: string, opts: RunOptions): Promise<RunResult> {
-  const empty: RunResult = { cases: [], hints: { pointers: {}, cursors: {}, windows: {} } };
+  const empty: RunResult = { cases: [], hints: { pointers: {}, cursors: {}, windows: {}, kinds: {}, stores: {} } };
 
   let prepared;
   try {
@@ -101,17 +101,22 @@ async function runCase(exe: string, k: number, input: string, tracePath: string,
   let hasResult = false;
   let truncated = false;
   let prevRaw = '';
+  const outs: Json[] = []; // design problems: one output per operation
   const raw = await fs.readFile(tracePath, 'utf8').catch(() => '');
   for (const line of raw.split('\n')) {
     if (!line) continue;
-    let rec: { line?: number; stack?: TraceStep['stack']; result?: Json; truncated?: boolean };
+    let rec: { line?: number; stack?: TraceStep['stack']; result?: Json; truncated?: boolean; out?: Json; outDone?: boolean };
     try {
       rec = JSON.parse(line);
     } catch {
       continue; // a partial last line after a crash
     }
     if (rec.truncated) truncated = true;
-    else if ('result' in rec) {
+    else if ('out' in rec) outs.push(rec.out ?? null);
+    else if (rec.outDone) {
+      result = outs;
+      hasResult = true;
+    } else if ('result' in rec) {
       result = rec.result;
       hasResult = true;
     } else if (rec.line !== undefined && rec.stack) {

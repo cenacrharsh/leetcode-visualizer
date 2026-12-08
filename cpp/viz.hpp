@@ -8,7 +8,9 @@
 namespace viz {
 
 // ---------- JSON serialization ----------
-constexpr size_t kMaxItems = 200;  // per container, keeps traces small
+constexpr size_t kMaxItems = 200;    // per container, keeps traces small
+constexpr long kVarBudget = 1500;    // elements per variable per step (a 1000x1000 dp table must not flood the trace)
+inline long& budget() { static long n = kVarBudget; return n; }
 
 inline void serString(FILE* f, const std::string& s) {
   fputc('"', f);
@@ -52,6 +54,15 @@ template <class T, class = void> struct HasHasher : std::false_type {};  // unor
 template <class T>
 struct HasHasher<T, std::void_t<typename T::hasher>> : std::true_type {};
 
+// Container adaptors and deques are tagged so the UI draws them as stacks / queues / heaps.
+template <class T> struct SeqTag { static constexpr const char* name = "$seq"; };
+template <class T, class C> struct SeqTag<std::stack<T, C>> { static constexpr const char* name = "$stack"; };
+template <class T, class C> struct SeqTag<std::queue<T, C>> { static constexpr const char* name = "$queue"; };
+template <class T, class C, class P> struct SeqTag<std::priority_queue<T, C, P>> { static constexpr const char* name = "$heap"; };
+
+template <class T> struct IsDeque : std::false_type {};
+template <class T, class A> struct IsDeque<std::deque<T, A>> : std::true_type {};
+
 template <class T> struct IsPair : std::false_type {};
 template <class A, class B> struct IsPair<std::pair<A, B>> : std::true_type {};
 
@@ -61,7 +72,8 @@ template <class It> void serRange(FILE* f, It b, It e) {
   fputc('[', f);
   size_t n = 0;
   for (; b != e; ++b, ++n) {
-    if (n == kMaxItems) { fputs(",\"…\"", f); break; }
+    if (n == kMaxItems || budget() <= 0) { fputs(n ? ",\"…\"" : "\"…\"", f); break; }
+    --budget();
     if (n) fputc(',', f);
     ser(f, *b);
   }
@@ -100,8 +112,14 @@ template <class T> void ser(FILE* f, const T& v) {
     serRange(f, v.begin(), v.end());
     fputs(HasHasher<D>::value ? ",\"unordered\":true}" : "}", f);
   } else if constexpr (IsAdaptor<D>::value) {
+    fprintf(f, "{\"%s\":", SeqTag<D>::name);  // stack: bottom→top, queue: front→back, heap: array order
     const auto& c = AdaptorPeek<D>::get(v);
     serRange(f, c.begin(), c.end());
+    fputc('}', f);
+  } else if constexpr (IsDeque<D>::value) {
+    fputs("{\"$deque\":", f);
+    serRange(f, v.begin(), v.end());
+    fputc('}', f);
   } else if constexpr (IsIterable<D>::value) {
     serRange(f, std::begin(v), std::end(v));
   } else {
@@ -161,7 +179,9 @@ inline void step(int line) {
       if (j) fputc(',', f);
       fputs("{\"n\":", f); serString(f, v.name);
       fputs(",\"t\":", f); serString(f, v.type);
-      fputs(",\"v\":", f); v.print(f, v.ptr);
+      fputs(",\"v\":", f);
+      budget() = kVarBudget;
+      v.print(f, v.ptr);
       fputc('}', f);
     }
     fputs("]}", f);
@@ -180,8 +200,22 @@ inline void begin() {
 template <class T> void result(const T& v) {
   FILE* f = out();
   if (!f) return;
-  fputs("{\"result\":", f); ser(f, v); fputs("}\n", f);
+  fputs("{\"result\":", f); budget() = kVarBudget; ser(f, v); fputs("}\n", f);
   fflush(f);
+}
+
+// Design problems (MinStack, LRUCache, ...): one output per operation, like LeetCode's [null, null, -3, ...].
+template <class T> void out(const T& v) {
+  FILE* f = viz::out();
+  if (!f) return;
+  fputs("{\"out\":", f); budget() = kVarBudget; ser(f, v); fputs("}\n", f);
+  fflush(f);
+}
+inline void outVoid() {
+  if (FILE* f = viz::out()) { fputs("{\"out\":null}\n", f); fflush(f); }
+}
+inline void outDone() {
+  if (FILE* f = viz::out()) { fputs("{\"outDone\":true}\n", f); fflush(f); }
 }
 
 }  // namespace viz

@@ -2,7 +2,7 @@
 <!--
   Preview the webview in a normal browser, without VS Code.
   1. npm run build && node dist/try.js --dump samples/07-binary-search.cpp   (writes dist/preview-data.js)
-  2. open dev/preview.html                       (or dev/preview.html?autorun&step=5)
+  2. open dev/preview.html                       (or dev/preview.html?autorun&step=5&speed=off)
 -->
 <html lang="en">
 <head>
@@ -35,6 +35,12 @@
   <script src="../dist/webview.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
+    // ?speed=off: no animations, so headless screenshots show each step's final state
+    if (params.get('speed')) {
+      const select = document.querySelector('select');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, params.get('speed'));
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     if (params.has('autorun')) {
       setTimeout(() => document.querySelector('button.run').click(), 50);
       const steps = Number(params.get('step') || 0);
