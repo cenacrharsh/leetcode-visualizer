@@ -105,7 +105,7 @@ async function runCase(exe: string, k: number, input: string, tracePath: string,
   const raw = await fs.readFile(tracePath, 'utf8').catch(() => '');
   for (const line of raw.split('\n')) {
     if (!line) continue;
-    let rec: { line?: number; stack?: TraceStep['stack']; result?: Json; truncated?: boolean; out?: Json; outDone?: boolean };
+    let rec: { line?: number; stack?: TraceStep['stack']; heap?: TraceStep['heap']; result?: Json; truncated?: boolean; out?: Json; outDone?: boolean };
     try {
       rec = JSON.parse(line);
     } catch {
@@ -121,7 +121,7 @@ async function runCase(exe: string, k: number, input: string, tracePath: string,
       hasResult = true;
     } else if (rec.line !== undefined && rec.stack) {
       // e.g. `if (c) return x;` on one line records the same state twice; keep one
-      if (line !== prevRaw) steps.push({ line: rec.line, stack: rec.stack });
+      if (line !== prevRaw) steps.push({ line: rec.line, stack: rec.stack, heap: rec.heap });
       prevRaw = line;
     }
   }

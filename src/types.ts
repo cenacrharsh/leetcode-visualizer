@@ -13,9 +13,22 @@ export interface TraceFrame {
   vars: TraceVar[];
 }
 
+/** A pointer to a linked node: its address, a key into TraceStep.heap. `bad`: not safe to follow. */
+export interface PtrJson {
+  $ptr: string;
+  bad?: true;
+}
+
+/** A linked node (ListNode or the user's own struct with `val` + `next`). */
+export interface HeapNode {
+  val: Json;
+  next?: Json; // PtrJson or null
+}
+
 export interface TraceStep {
   line: number; // 1-based line in the user's pasted code
   stack: TraceFrame[]; // outermost first
+  heap?: Record<string, HeapNode>; // nodes reachable from the variables, by address
 }
 
 export interface RunError {

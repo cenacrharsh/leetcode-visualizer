@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–4 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§15](#15-phase-4-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
+> Status: **Phases 0–5 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§16](#16-phase-5-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
 ---
 
@@ -432,6 +432,29 @@ All the original open questions are answered (decisions #1–#24). New, smaller 
 - The queue/deque match is a heuristic. With repeated values, an ambiguous step can be animated as a removal from the other end.
 - In design problems, steps exist only inside method calls, so there is nothing to see between operations.
 - Out-of-class method definitions (`int Foo::bar() {…}`) don't get member watches.
+
+## 16. Phase 5 status (2026-12-08)
+
+**Built:** linked lists, with the first heap model.
+
+- **Heap model:** any struct with `val` + `next` counts as a list node (LeetCode's `ListNode` or the user's own, detected structurally, so a definition pasted after our header works). A pointer to one is written as `{"$ptr": "0x…"}`, and each step carries a `heap` of every node reachable from the variables, by address, safe against cycles and capped at 300 nodes. A node *object* (`ListNode dummy(0);`) is shown as a pointer to itself.
+- **Crash safety:**
+  - A pointer is only followed if it points into the stack or a live heap block (`malloc_zone_from_ptr`), so an uninitialized pointer shows as "invalid" instead of crashing the run.
+  - `delete` doesn't free memory during a run, so a pointer to a deleted node stays drawable.
+- **Input/output:** `head = [1,2,3]` builds a real chain. LeetCode's `pos = k` (named input only) links the tail back for cycle problems. A returned `ListNode*` prints as `[…]`.
+- **List view:**
+  - **Node positions are fixed for the whole test case**: computed once, following `next` from the variables in order, with new rows for new chains. Relinking therefore shows as **arrows morphing** (`d` transitions) instead of nodes jumping.
+  - Backward arrows (reversal, cycles) curve under the row.
+  - The innermost frame's pointer variables are labels above their node, and `nullptr` points at a `∅` slot.
+  - In the variable list, a pointer shows as `→ node 3`.
+- **Acceptance:** Reverse Linked List, Merge Two Sorted Lists (stack-allocated `dummy`), Linked List Cycle (`pos`), Remove Nth Node From End (with `delete`), Middle of the Linked List, plus a user-defined `ListNode`. All 37 samples pass, and the panel was checked in headless Chrome.
+- **Starter example:** Reverse Linked List.
+
+**Known gaps:**
+- Only the innermost frame's pointers get labels (recursive solutions show other frames' pointers in their variable lists).
+- A deleted node stays drawn, without a "deleted" mark.
+- Lists that are rebuilt with new nodes keep growing to the right, because positions are never reused.
+- `Node` with `random`/`child` pointers comes with Phase 11's custom structs; trees (`left`/`right`) come in Phase 6.
 ---
 
 ## Q&A notes

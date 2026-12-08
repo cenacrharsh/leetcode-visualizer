@@ -4,6 +4,8 @@
 // to the file named by $VIZ_TRACE. Each line is flushed, so the trace survives a crash.
 #pragma once
 #include <bits/stdc++.h>
+#include <malloc/malloc.h>
+#include <pthread.h>
 
 namespace viz {
 
@@ -68,6 +70,47 @@ template <class A, class B> struct IsPair<std::pair<A, B>> : std::true_type {};
 
 template <class T> void ser(FILE* f, const T& v);
 
+// ---------- linked nodes (heap model) ----------
+// Any struct with `val` and `next` is a list node: ListNode, or the user's own. A pointer to one is written
+// as {"$ptr": "0x..."}, and every step also writes the nodes reachable from the watched variables ("heap").
+template <class T, class = void> struct IsListNode : std::false_type {};
+template <class T>
+struct IsListNode<T, std::void_t<decltype(std::declval<T&>().val), decltype(std::declval<T&>().next)>> : std::true_type {};
+template <class P> constexpr bool kNodePtr = std::is_pointer_v<P> && IsListNode<std::remove_cv_t<std::remove_pointer_t<P>>>::value;
+
+struct HeapRef {
+  const void* p;
+  void (*print)(FILE*, const void*);
+};
+inline std::vector<HeapRef>& heapRefs() { static std::vector<HeapRef> v; return v; }
+constexpr size_t kMaxNodes = 300;
+
+/** Only follow pointers that point at something real: the stack, or a heap block (an uninitialized pointer would crash). */
+inline bool readable(const void* p) {
+  if (!p) return false;
+  const char* top = static_cast<const char*>(pthread_get_stackaddr_np(pthread_self()));
+  const char* c = static_cast<const char*>(p);
+  if (c < top && c >= top - pthread_get_stacksize_np(pthread_self())) return true;
+  return malloc_zone_from_ptr(p) != nullptr;
+}
+
+template <class N> void printNode(FILE* f, const void* p) {
+  const N* n = static_cast<const N*>(p);
+  fputs("{\"val\":", f);
+  ser(f, n->val);
+  fputs(",\"next\":", f);
+  ser(f, n->next);
+  fputc('}', f);
+}
+
+template <class N> void serNodeRef(FILE* f, const N* n) {
+  if (!n) { fputs("null", f); return; }
+  fprintf(f, "{\"$ptr\":\"%p\"", (const void*)n);
+  if (readable(n)) heapRefs().push_back({n, &printNode<N>});
+  else fputs(",\"bad\":true", f);
+  fputc('}', f);
+}
+
 template <class It> void serRange(FILE* f, It b, It e) {
   fputc('[', f);
   size_t n = 0;
@@ -98,6 +141,10 @@ template <class T> void ser(FILE* f, const T& v) {
     serRange(f, std::begin(v), std::end(v));
   } else if constexpr (std::is_same_v<D, const char*> || std::is_same_v<D, char*>) {
     if (v) serString(f, v); else fputs("null", f);
+  } else if constexpr (kNodePtr<D>) {
+    serNodeRef(f, v);
+  } else if constexpr (IsListNode<D>::value) {  // a node object itself, e.g. `ListNode dummy(0);`
+    serNodeRef(f, &v);
   } else if constexpr (std::is_pointer_v<D>) {
     if (v) fprintf(f, "\"%p\"", (const void*)v); else fputs("null", f);
   } else if constexpr (std::is_same_v<D, std::vector<bool>>) {
@@ -186,7 +233,25 @@ inline void step(int line) {
     }
     fputs("]}", f);
   }
-  fputs("]}\n", f);
+  fputc(']', f);
+  // Nodes reachable from the variables written above (printing a node queues its `next`).
+  auto& refs = heapRefs();
+  if (!refs.empty()) {
+    fputs(",\"heap\":{", f);
+    std::vector<const void*> seen;
+    for (size_t i = 0; i < refs.size() && seen.size() < kMaxNodes; ++i) {
+      HeapRef r = refs[i];
+      if (std::find(seen.begin(), seen.end(), r.p) != seen.end()) continue;
+      if (!seen.empty()) fputc(',', f);
+      seen.push_back(r.p);
+      fprintf(f, "\"%p\":", r.p);
+      budget() = kVarBudget;
+      r.print(f, r.p);
+    }
+    fputc('}', f);
+    refs.clear();
+  }
+  fputs("}\n", f);
   fflush(f);
 }
 
@@ -197,10 +262,28 @@ inline void begin() {
   if (const char* cap = std::getenv("VIZ_STEP_CAP")) stepCap() = std::atol(cap);
 }
 
+/** A returned value as LeetCode prints it: a list node pointer becomes [1,2,3]. */
+template <class T> void serResult(FILE* f, const T& v) {
+  budget() = kVarBudget;
+  if constexpr (kNodePtr<std::decay_t<T>>) {
+    fputc('[', f);
+    std::vector<const void*> seen;
+    for (auto n = v; n && readable(n) && std::find(seen.begin(), seen.end(), n) == seen.end() && seen.size() < 1000; n = n->next) {
+      if (!seen.empty()) fputc(',', f);
+      seen.push_back(n);
+      ser(f, n->val);
+    }
+    fputc(']', f);
+  } else {
+    ser(f, v);
+  }
+  heapRefs().clear();
+}
+
 template <class T> void result(const T& v) {
   FILE* f = out();
   if (!f) return;
-  fputs("{\"result\":", f); budget() = kVarBudget; ser(f, v); fputs("}\n", f);
+  fputs("{\"result\":", f); serResult(f, v); fputs("}\n", f);
   fflush(f);
 }
 
@@ -208,7 +291,7 @@ template <class T> void result(const T& v) {
 template <class T> void out(const T& v) {
   FILE* f = viz::out();
   if (!f) return;
-  fputs("{\"out\":", f); budget() = kVarBudget; ser(f, v); fputs("}\n", f);
+  fputs("{\"out\":", f); serResult(f, v); fputs("}\n", f);
   fflush(f);
 }
 inline void outVoid() {
@@ -219,6 +302,13 @@ inline void outDone() {
 }
 
 }  // namespace viz
+
+// `delete` doesn't free during a run: the memory is never reused or overwritten, so a pointer to a
+// deleted node can still be drawn instead of crashing the visualizer. (Runs are short; the leak is fine.)
+void operator delete(void*) noexcept {}
+void operator delete(void*, std::size_t) noexcept {}
+void operator delete[](void*) noexcept {}
+void operator delete[](void*, std::size_t) noexcept {}
 
 // LeetCode's predefined types, unless the pasted code defines them itself.
 #ifndef VIZ_USER_LISTNODE

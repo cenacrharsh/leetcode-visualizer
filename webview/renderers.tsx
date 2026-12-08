@@ -1,12 +1,16 @@
 // Visual renderers for traced values (SVG). Animation rules (BRAINSTORM §6.2):
 // elements are keyed by a stable identity so they move instead of being redrawn; CSS transitions
 // on `transform` (duration --dur) do the motion; a flash restarts by re-keying an inner element.
-import type { Json, TraceFrame, TraceVar, VizHints } from '../src/types';
+import type { HeapNode, Json, PtrJson, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
 
 export const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ');
 export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
-const fmt = (x: Json) => (typeof x === 'string' ? JSON.stringify(x) : typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x));
+export const isPtr = (x: Json | undefined): x is PtrJson & { [k: string]: Json } => typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$ptr === 'string';
+export const ptrAddr = (x: Json | undefined) => (isPtr(x) && !x.bad ? x.$ptr : undefined);
+
+const fmt = (x: Json): string =>
+  typeof x === 'string' ? JSON.stringify(x) : isPtr(x) ? `→@${x.$ptr.slice(-4)}` : typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x);
 const fmtCell = (x: Json) => (typeof x === 'string' ? (x === ' ' ? '␣' : x) : fmt(x));
 const textWidth = (s: string) => s.length * 7.8 + 16; // monospace 13px, plus padding
 const shorten = (s: string, max = 40) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
@@ -53,8 +57,28 @@ function seqOf(v: TraceVar | undefined, hints: VizHints): { kind: SeqKind; items
 /** Elements of a container as a list (for "which indexes are on the stack"). */
 const elementsOf = (v: TraceVar | undefined, hints: VizHints): Json[] => seqOf(v, hints)?.items ?? (Array.isArray(v?.v) ? v!.v : []);
 
-export function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; prevFrame?: TraceFrame; hints: VizHints; stepKey: number; crashed: boolean }) {
+export function ValueView(p: {
+  v: TraceVar;
+  prev?: TraceVar;
+  frame: TraceFrame;
+  prevFrame?: TraceFrame;
+  hints: VizHints;
+  stepKey: number;
+  crashed: boolean;
+  heap?: Record<string, HeapNode>;
+}) {
   const { v, prev } = p;
+  if (isPtr(v.v) || (v.v === null && v.t.includes('*'))) {
+    // A node pointer: drawn as a label in the linked-list view; here just where it points.
+    const node = ptrAddr(v.v) ? p.heap?.[ptrAddr(v.v)!] : undefined;
+    const text = v.v === null ? 'null' : isPtr(v.v) && v.v.bad ? 'invalid pointer' : node ? `→ node ${fmtCell(node.val)}` : '→ ?';
+    const changed = prev !== undefined && JSON.stringify(prev.v) !== JSON.stringify(v.v);
+    return (
+      <span key={changed ? `c${p.stepKey}` : 'same'} className={cls('scalar mono', changed && 'changed', v.v === null && 'muted')} title={isPtr(v.v) ? v.v.$ptr : undefined}>
+        {text}
+      </span>
+    );
+  }
   const seq = seqOf(v, p.hints);
   if (seq) {
     const props = { items: seq.items, prev: seqOf(prev, p.hints)?.items, sub: storedValue(v.n, p.frame, p.hints), stepKey: p.stepKey };
@@ -539,6 +563,183 @@ function LaneView(p: SeqProps & { kind: SeqKind }) {
           </>
         )}
       </g>
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Linked lists: nodes keep one position for the whole run, so relinking shows as arrows moving
+// ---------------------------------------------------------------------------
+
+interface Slot {
+  row: number;
+  col: number;
+}
+
+export interface ListLayout {
+  slots: Map<string, Slot>; // node address → position
+  rows: number;
+  labelRows: number[]; // per row: how many pointer labels can stack above one node
+}
+
+/** Node pointers of a frame: variables holding a node pointer (or null, if declared as a pointer). */
+export const pointerVars = (frame: TraceFrame | undefined) =>
+  (frame?.vars ?? []).filter((v, i, all) => (isPtr(v.v) || (v.v === null && v.t.includes('*'))) && all.findLastIndex((x) => x.n === v.n) === i);
+
+/**
+ * Places every node that appears anywhere in a test case: following `next` from each variable (in order),
+ * a node goes right after its predecessor when that spot is free, otherwise it starts a new row.
+ * Done once per case, so nodes don't move while the arrows between them change.
+ */
+export function layoutLists(steps: TraceStep[]): ListLayout {
+  const slots = new Map<string, Slot>();
+  const used = new Set<string>();
+  const labelRows: number[] = [1];
+  let rows = 0;
+  for (const step of steps) {
+    const heap = step.heap;
+    if (!heap) continue;
+    const fromVars = step.stack.flatMap((f) => f.vars.map((v) => ptrAddr(v.v)).filter((a): a is string => !!a && !!heap[a]));
+    const targets = new Set(Object.values(heap).map((n) => ptrAddr(n.next)));
+    const roots = [...fromVars, ...Object.keys(heap).filter((a) => !targets.has(a)), ...Object.keys(heap)];
+    for (const root of roots) {
+      let prev: Slot | undefined;
+      const seen = new Set<string>();
+      for (let a: string | undefined = root; a && heap[a] && !seen.has(a); a = ptrAddr(heap[a].next)) {
+        seen.add(a);
+        let slot = slots.get(a);
+        if (!slot) {
+          slot = prev && !used.has(`${prev.row},${prev.col + 1}`) ? { row: prev.row, col: prev.col + 1 } : { row: rows, col: prev ? prev.col + 1 : 0 };
+          if (slot.row === rows) rows++;
+          slots.set(a, slot);
+          used.add(`${slot.row},${slot.col}`);
+        }
+        prev = slot;
+      }
+    }
+    // Room for the labels of the innermost frame's pointers (null ones sit in row 0's ∅ slot).
+    const count = new Map<string, number>();
+    for (const v of pointerVars(step.stack.at(-1))) {
+      const slot = slots.get(ptrAddr(v.v) ?? '');
+      const key = slot ? `${slot.row},${slot.col}` : 'null';
+      count.set(key, (count.get(key) ?? 0) + 1);
+      const row = slot?.row ?? 0;
+      labelRows[row] = Math.max(labelRows[row] ?? 1, count.get(key)!);
+    }
+  }
+  for (let r = 0; r < rows; r++) labelRows[r] ??= 1;
+  return { slots, rows: Math.max(rows, 1), labelRows };
+}
+
+const NW = 44; // node box
+const NH = 34;
+const COL = NW + 38; // node + arrow space
+const LBL = 16; // one pointer label
+const BELOW = 30; // room for arrows that curve under a row
+
+export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceStep; frame?: TraceFrame; hidden: string[]; stepKey: number }) {
+  const heap = p.step.heap ?? {};
+  const { slots, rows, labelRows } = p.layout;
+  // y of each row's node boxes
+  const rowY: number[] = [];
+  let y = 0;
+  for (let r = 0; r < rows; r++) {
+    rowY[r] = y + labelRows[r] * LBL + 6;
+    y = rowY[r] + NH + BELOW;
+  }
+  const maxCol = Math.max(0, ...[...slots.values()].map((s) => s.col));
+  const x0 = COL; // column -1 is the ∅ (nullptr) slot
+  const at = (s: Slot) => ({ x: x0 + s.col * COL, y: rowY[s.row] });
+  const width = x0 + (maxCol + 1) * COL + 4;
+  const height = y - BELOW + 34;
+
+  const arrow = (from: Slot, to: Slot | undefined) => {
+    const a = at(from);
+    const sx = a.x + NW;
+    const sy = a.y + NH / 2;
+    if (!to) return `path("M ${sx} ${sy} C ${sx + 6} ${sy} ${sx + 10} ${sy} ${sx + 16} ${sy}")`; // stub to ∅
+    const b = at(to);
+    if (to.row === from.row && to.col === from.col + 1) {
+      return `path("M ${sx} ${sy} C ${sx + 10} ${sy} ${b.x - 10} ${sy} ${b.x - 2} ${sy}")`;
+    }
+    if (to.row === from.row) {
+      // backwards (or skipping ahead): curve under the row, bottom to bottom
+      const fx = a.x + NW / 2;
+      const tx = b.x + NW / 2 + (to.col < from.col ? 6 : -6);
+      const by = a.y + NH;
+      const dip = by + 14 + Math.min(Math.abs(to.col - from.col), 4) * 3;
+      return `path("M ${fx} ${by} C ${fx} ${dip} ${tx} ${dip} ${tx} ${by + 2}")`;
+    }
+    const ty = b.y + NH / 2;
+    return `path("M ${sx} ${sy} C ${sx + 40} ${sy} ${b.x - 40} ${ty} ${b.x - 2} ${ty}")`;
+  };
+
+  // pointer labels: innermost frame's node pointers, stacked above their node (or the ∅ slot)
+  const labels = new Map<string, { name: string; level: number }[]>();
+  for (const v of pointerVars(p.frame)) {
+    if (p.hidden.includes(v.n)) continue;
+    const addr = ptrAddr(v.v);
+    const key = addr && slots.has(addr) && heap[addr] ? addr : 'null';
+    const list = labels.get(key) ?? [];
+    list.push({ name: v.n, level: list.length });
+    labels.set(key, list);
+  }
+
+  return (
+    <svg className="viz list" width={width} height={height}>
+      <defs>
+        <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" />
+        </marker>
+      </defs>
+      <g className="null-slot" transform={`translate(4, ${rowY[0]})`}>
+        <rect width={NW - 8} height={NH} rx={4} />
+        <text x={(NW - 8) / 2} y={NH / 2}>∅</text>
+      </g>
+      {Object.entries(heap).map(([addr, node]) => {
+        const from = slots.get(addr);
+        if (!from) return null;
+        const to = slots.get(ptrAddr(node.next) ?? '');
+        const isNull = node.next === null || node.next === undefined;
+        return (
+          <g key={`e${addr}`}>
+            <path className="link" style={{ d: arrow(from, isNull ? undefined : to) } as React.CSSProperties} markerEnd={isNull ? undefined : 'url(#arrowhead)'} />
+            {isNull && (
+              <text className="null-end" x={at(from).x + NW + 24} y={at(from).y + NH / 2}>
+                ∅
+              </text>
+            )}
+          </g>
+        );
+      })}
+      {Object.entries(heap).map(([addr, node]) => {
+        const slot = slots.get(addr);
+        if (!slot) return null;
+        const before = p.prev?.heap?.[addr];
+        const status = p.prev === undefined ? 'same' : !before ? 'added' : JSON.stringify(before.val) !== JSON.stringify(node.val) ? 'updated' : 'same';
+        const { x, y: ny } = at(slot);
+        return (
+          <g key={addr} className="slide" style={{ transform: `translate(${x}px, ${ny}px)` }}>
+            <g key={status === 'same' ? 'same' : `${status}-${p.stepKey}`} className={cls('row node', status)}>
+              <title>{addr}</title>
+              <rect width={NW} height={NH} rx={6} />
+              <text x={NW / 2} y={NH / 2}>{shorten(fmtCell(node.val), 5)}</text>
+            </g>
+          </g>
+        );
+      })}
+      {[...labels.entries()].flatMap(([key, list]) =>
+        list.map(({ name, level }) => {
+          const slot = key === 'null' ? undefined : slots.get(key);
+          const cx = slot ? at(slot).x + NW / 2 : 4 + (NW - 8) / 2;
+          const top = slot ? at(slot).y : rowY[0];
+          return (
+            <g key={`p-${name}`} className={cls('slide ptr-label', key === 'null' && 'is-null')} style={{ transform: `translate(${cx}px, ${top - 4 - level * LBL}px)` }}>
+              <text y={-4}>{name} ▾</text>
+            </g>
+          );
+        }),
+      )}
     </svg>
   );
 }

@@ -34,7 +34,7 @@ That produces `leetcode-visualizer-0.0.1.vsix`. In VS Code: Extensions view → 
 3. Optional: the expected outputs, one line per test case, e.g. `[0,1]`.
 4. **▶ Run & Record**. Each test case gets a ✅/❌ tab, and the first failing one opens automatically. Step with ◀ ▶ (or ← → keys), drag the slider, or press ▷ / Space to play.
 
-Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, any return type.
+Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, and `ListNode*` inputs (`head = [1,2,3]`, plus LeetCode's `pos = 1` for cycle problems). Any return type; a returned `ListNode*` prints as `[1,2,3]`.
 Inside the solution, everything is recorded. These get a visual view:
 
 | Structure | View |
@@ -46,6 +46,7 @@ Inside the solution, everything is recorded. These get a visual view:
 | `stack` (and a `vector`/`string` used with `push_back` + `pop_back`) | A vertical column with `top`. Pushes drop in, pops lift out. |
 | `queue`, `deque` | A horizontal lane with `front` / `back`. Dequeued elements slide out of the front. |
 | A stack/queue of **indexes** (`temps[st.top()]`) | Each element also shows the array value. On the array, indexes on the stack are tinted and the ones just popped are outlined in red (monotonic stacks). |
+| Linked lists (`ListNode*`, or any struct with `val` + `next`) | Nodes and `next` arrows. Each node keeps its position for the whole run, so relinking shows as arrows moving. Pointer variables (`prev`, `curr`, `slow`, `fast`, `dummy`, …) are labels above their node, and `nullptr` has a `∅` slot. Cycles are drawn as an arrow back. |
 
 `priority_queue` is shown as its heap array for now, and `pair` as two cells (see the roadmap in `BRAINSTORM.md`). Class member variables are shown in every method (marked `· member`).
 

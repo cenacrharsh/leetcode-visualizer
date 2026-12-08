@@ -125,6 +125,15 @@ svg.viz .row.added { animation: appear var(--dur) ease-out; }
 svg.viz .row.pushed { animation: drop-in var(--dur) ease-out; }
 svg.viz .row.popped { animation: lift-out calc(var(--dur) * 2) ease-in forwards; }
 svg.viz .shifting { animation: shift-x var(--dur) ease-in-out; }
+/* linked lists */
+svg.list .node rect { fill: var(--cell-bg); stroke: var(--vscode-foreground); stroke-opacity: 0.55; }
+svg.list .link { fill: none; stroke: var(--vscode-foreground); stroke-opacity: 0.7; stroke-width: 1.5; transition: d var(--dur) ease-in-out; }
+svg.list marker path { fill: var(--vscode-foreground); fill-opacity: 0.7; }
+svg.list .null-end { fill: var(--muted); font-size: 12px; }
+svg.list .null-slot rect { fill: none; stroke: var(--muted); stroke-dasharray: 3 3; }
+svg.list .null-slot text { fill: var(--muted); }
+svg.list .ptr-label text { fill: var(--accent); font-weight: 700; font-size: 11px; }
+svg.list .ptr-label.is-null text { fill: var(--muted); }
 /* monotonic stack: array indexes currently on the stack, and the ones just popped */
 svg.viz .cell.member rect { fill: var(--member); }
 svg.viz .cell.evicted rect { stroke: var(--error); stroke-width: 2; stroke-dasharray: 4 3; }

@@ -288,7 +288,14 @@ export interface Param {
   type: string; // base type without const / &, e.g. "vector<int>"
   pointer: boolean;
   name: string;
+  optional?: boolean; // e.g. LeetCode's `pos` for linked-list cycle problems (not a real parameter)
 }
+
+const isListParam = (p: Param) => p.pointer && p.type === 'ListNode';
+
+/** LeetCode's cycle problems give `pos = k` (the node the tail links back to) next to the list. */
+const withPos = (params: Param[]): Param[] =>
+  params.some(isListParam) ? [...params, { name: 'pos', type: 'int', pointer: false, optional: true }] : params;
 
 export interface MethodInfo {
   name: string;
@@ -383,10 +390,11 @@ export function parseCases(input: string, params: Param[]): TestCase[] {
       groups[groups.length - 1].push(line);
     }
   } else {
-    if (lines.length % params.length !== 0) {
-      throw new UserError('input', `Got ${lines.length} line(s), but each test case needs ${params.length} (${expected}). Use one value per line, or \`name = value, ...\`.`);
+    const per = params.filter((p) => !p.optional).length;
+    if (lines.length % per !== 0) {
+      throw new UserError('input', `Got ${lines.length} line(s), but each test case needs ${per} (${expected}). Use one value per line, or \`name = value, ...\`.`);
     }
-    for (let i = 0; i < lines.length; i += params.length) groups.push(lines.slice(i, i + params.length));
+    for (let i = 0; i < lines.length; i += per) groups.push(lines.slice(i, i + per));
   }
 
   return groups.map((g, k) => {
@@ -410,33 +418,36 @@ function inCase<T>(k: number, total: number, fn: () => T): T {
   }
 }
 
-/** One test case: `nums = [2,7,11,15], target = 9`, or one JSON value per line. */
+/** One test case: `nums = [2,7,11,15], target = 9`, or one JSON value per line. Missing optional values are null. */
 export function parseInput(input: string, params: Param[]): Json[] {
   const text = input.trim();
+  const required = params.filter((p) => !p.optional);
   const starts = params.map((p) => {
     const m = new RegExp(`(^|[,\\n])\\s*${p.name}\\s*=`).exec(text);
     return m ? { name: p.name, at: m.index + m[1].length, valueAt: m.index + m[0].length } : null;
   });
-  let raw: string[];
-  if (params.length > 0 && starts.every((s) => s)) {
-    const sorted = [...(starts as NonNullable<(typeof starts)[number]>[])].sort((a, b) => a.at - b.at);
+  let raw: (string | undefined)[];
+  if (required.length > 0 && required.every((p) => starts[params.indexOf(p)])) {
+    const sorted = starts.filter((x): x is NonNullable<typeof x> => !!x).sort((a, b) => a.at - b.at);
     const byName = new Map<string, string>();
-    sorted.forEach((s, i) => {
+    sorted.forEach((x, i) => {
       const end = i + 1 < sorted.length ? sorted[i + 1].at : text.length;
-      byName.set(s.name, text.slice(s.valueAt, end).trim().replace(/,$/, '').trim());
+      byName.set(x.name, text.slice(x.valueAt, end).trim().replace(/,$/, '').trim());
     });
-    raw = params.map((p) => byName.get(p.name)!);
+    raw = params.map((p) => byName.get(p.name));
   } else {
-    raw = text.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (raw.length !== params.length) {
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length !== required.length) {
       throw new UserError(
         'input',
-        `Expected ${params.length} input value(s) (${params.map((p) => p.name).join(', ')}), got ${raw.length}. ` +
+        `Expected ${required.length} input value(s) (${required.map((p) => p.name).join(', ')}), got ${lines.length}. ` +
           'Use `name = value, ...` or one value per line.',
       );
     }
+    raw = params.map((p) => (p.optional ? undefined : lines.shift()));
   }
   return raw.map((r, i) => {
+    if (r === undefined) return null;
     try {
       return JSON.parse(r) as Json;
     } catch {
@@ -479,14 +490,35 @@ function toCpp(v: Json, type: string, what: string): string {
 
 /** main(): runs test case `argv[1]` (one process per case, so each gets its own trace). */
 function harness(method: MethodInfo, cases: TestCase[]): string {
-  const ptr = method.params.find((p) => p.pointer);
-  if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet. ListNode/TreeNode inputs come in Phase 5/6.`);
+  const ptr = method.params.find((p) => p.pointer && !isListParam(p));
+  if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet. TreeNode inputs come in Phase 6.`);
   const call = `viz_sol.${method.name}(${method.params.map((_, i) => `viz_a${i}`).join(', ')})`;
-  const lines = ['int main(int argc, char** argv) {', '  viz::begin();', '  switch (argc > 1 ? std::atoi(argv[1]) : 0) {'];
+  const lines: string[] = [];
+  if (method.params.some(isListParam)) {
+    // [1,2,3] → a real ListNode chain; pos >= 0 links the tail back to node `pos` (LeetCode's cycle input)
+    lines.push(
+      'static ListNode* viz_list(const std::vector<int>& vals, int pos = -1) {',
+      '  ListNode* head = nullptr; ListNode** tail = &head; std::vector<ListNode*> nodes;',
+      '  for (int v : vals) { *tail = new ListNode(v); nodes.push_back(*tail); tail = &(*tail)->next; }',
+      '  if (pos >= 0 && pos < (int)nodes.size()) nodes.back()->next = nodes[pos];',
+      '  return head;',
+      '}',
+    );
+  }
+  lines.push('int main(int argc, char** argv) {', '  viz::begin();', '  switch (argc > 1 ? std::atoi(argv[1]) : 0) {');
   cases.forEach((c, k) => {
     lines.push(`  case ${k}: {`);
+    const pos = typeof c.args[method.params.length] === 'number' ? c.args[method.params.length] : -1; // `pos = k`, if given
+    let cyclePlaced = false;
     inCase(k, cases.length, () =>
-      method.params.forEach((p, i) => lines.push(`    ${p.type} viz_a${i} = ${toCpp(c.args[i], p.type, p.name)};`)),
+      method.params.forEach((p, i) => {
+        if (isListParam(p)) {
+          lines.push(`    ListNode* viz_a${i} = viz_list(${toCpp(c.args[i], 'vector<int>', p.name)}, ${cyclePlaced ? -1 : pos});`);
+          cyclePlaced = true;
+        } else {
+          lines.push(`    ${p.type} viz_a${i} = ${toCpp(c.args[i], p.type, p.name)};`);
+        }
+      }),
     );
     lines.push('    Solution viz_sol;');
     if (method.returnType === 'void') {
@@ -587,7 +619,7 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   let cases: TestCase[];
   if (solution) {
     const method = findSolutionMethod(solution);
-    cases = parseCases(input, method.params);
+    cases = parseCases(input, withPos(method.params));
     main = harness(method, cases);
   } else {
     if (classes.size === 0) throw new UserError('parse', 'Could not find `class Solution` (or a design-problem class) in the pasted code.');

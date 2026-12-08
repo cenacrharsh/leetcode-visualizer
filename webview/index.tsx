@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
-import { cls, clamp, ValueView } from './renderers';
+import { cls, clamp, layoutLists, ListView, pointerVars, ValueView } from './renderers';
 import './style.css';
 
 interface Saved {
@@ -18,27 +18,34 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
-// Phase 4: a monotonic stack of indexes. Pops animate, and `temperatures` highlights which days are still on the stack.
-const DEFAULT_CODE = `class Solution {
+// Phase 5: linked list reversal. Nodes stay put while the `next` arrows flip, and prev / curr / next slide along.
+const DEFAULT_CODE = `/**
+ * Definition for singly-linked list.
+ * struct ListNode {
+ *     int val;
+ *     ListNode *next;
+ *     ListNode() : val(0), next(nullptr) {}
+ *     ListNode(int x) : val(x), next(nullptr) {}
+ *     ListNode(int x, ListNode *next) : val(x), next(next) {}
+ * };
+ */
+class Solution {
 public:
-    vector<int> dailyTemperatures(vector<int>& temperatures) {
-        int n = temperatures.size();
-        vector<int> answer(n, 0);
-        stack<int> st;  // indexes of days still waiting for a warmer day
-        for (int i = 0; i < n; i++) {
-            while (!st.empty() && temperatures[i] > temperatures[st.top()]) {
-                int j = st.top();
-                st.pop();
-                answer[j] = i - j;
-            }
-            st.push(i);
+    ListNode* reverseList(ListNode* head) {
+        ListNode* prev = nullptr;
+        ListNode* curr = head;
+        while (curr) {
+            ListNode* next = curr->next;
+            curr->next = prev;
+            prev = curr;
+            curr = next;
         }
-        return answer;
+        return prev;
     }
 };
 `;
-const DEFAULT_INPUT = 'temperatures = [73,74,75,71,69,72,76,73]\ntemperatures = [30,40,50,60]';
-const DEFAULT_EXPECTED = '[1,1,4,2,1,1,0,0]\n[1,1,1,0]';
+const DEFAULT_INPUT = 'head = [1,2,3,4,5]\nhead = [1,2]\nhead = []';
+const DEFAULT_EXPECTED = '[5,4,3,2,1]\n[2,1]\n[]';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
@@ -200,6 +207,7 @@ function App() {
             step={step}
             prev={prev}
             stepKey={idx}
+            steps={current?.steps ?? []}
             crashed={!!current?.error && atEnd}
             hints={run?.hints ?? { pointers: {}, cursors: {}, windows: {}, kinds: {}, stores: {} }}
             pinned={pinned}
@@ -295,6 +303,7 @@ function CodeView(p: { code: string; input: string; line?: number; errorLine?: n
 interface CanvasProps {
   step?: TraceStep;
   prev?: TraceStep;
+  steps: TraceStep[]; // the whole case (linked-list layout is computed once per case)
   stepKey: number;
   crashed: boolean; // this step is where the run crashed: out-of-bounds indexes are shown as errors
   hints: VizHints;
@@ -307,10 +316,18 @@ interface CanvasProps {
 }
 
 function Canvas(p: CanvasProps) {
+  const layout = useMemo(() => layoutLists(p.steps), [p.steps]);
   if (!p.step) return <div className="empty muted">{p.hasRun ? 'No steps were recorded.' : 'Paste a solution and input, then press ▶ Run & Record.'}</div>;
   const depth = p.step.stack.length;
+  const hasNodes = Object.keys(p.step.heap ?? {}).length > 0 || pointerVars(p.step.stack.at(-1)).length > 0;
   return (
     <div className="canvas">
+      {hasNodes && (
+        <div className="frame active heap-section">
+          <div className="frame-title mono">linked list</div>
+          <ListView layout={layout} step={p.step} prev={p.prev} frame={p.step.stack.at(-1)} hidden={p.hidden} stepKey={p.stepKey} />
+        </div>
+      )}
       {[...p.step.stack].reverse().map((frame, k) => {
         const level = depth - 1 - k;
         const prevFrame = p.prev?.stack[level]?.fn === frame.fn ? p.prev.stack[level] : undefined;
@@ -351,7 +368,7 @@ function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame;
             <button className={cls('icon', p.pinned.includes(v.n) && 'on')} title="Pin to top" onClick={() => p.onPin(v.n)}>📌</button>
             <button className="icon" title="Hide" onClick={() => p.onHide(v.n)}>✕</button>
           </div>
-          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} prevFrame={p.prevFrame} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
+          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} prevFrame={p.prevFrame} heap={p.step?.heap} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
         </div>
       ))}
     </div>
