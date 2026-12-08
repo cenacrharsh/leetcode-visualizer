@@ -38,7 +38,7 @@ function exec(file: string, args: string[], opts: { timeout: number; env?: NodeJ
 }
 
 export async function runSolution(code: string, input: string, opts: RunOptions): Promise<RunResult> {
-  const empty: RunResult = { cases: [], pointers: {} };
+  const empty: RunResult = { cases: [], hints: { pointers: {}, cursors: {}, windows: {} } };
 
   let prepared;
   try {
@@ -82,7 +82,7 @@ export async function runSolution(code: string, input: string, opts: RunOptions)
     for (let k = 0; k < prepared.cases.length; k++) {
       cases.push(await runCase(exe, k, prepared.cases[k].text, path.join(dir, `trace-${k}.jsonl`), opts));
     }
-    return { cases, pointers: prepared.pointers };
+    return { cases, hints: prepared.hints };
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

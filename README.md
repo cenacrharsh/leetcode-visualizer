@@ -39,13 +39,18 @@ Inside the solution, everything is recorded. These get a visual view:
 
 | Structure | View |
 |---|---|
-| `vector`, C arrays, `string` | Cells with index pointers |
+| `vector`, C arrays, `string` | Cells with index pointers. A shaded **window** spans paired pointers (`l`/`r`, `left`/`right`, `lo`/`hi`, `low`/`high`, `start`/`end`). |
+| `vector<vector<T>>` | A grid with row/column numbers. Every `grid[r][c]` index pair in the code is a cursor box that moves around the grid. |
 | `map`, `unordered_map` (and `multimap`) | Key → value table. Unordered maps are sorted by key so rows don't jump around. |
 | `set`, `unordered_set` (and `multiset`) | A row of cells |
 
-`pair`, 2D vectors, `stack`/`queue`/`priority_queue` are shown as text for now (see the roadmap in `BRAINSTORM.md`).
+`pair` and `stack`/`queue`/`priority_queue` are shown as text for now (see the roadmap in `BRAINSTORM.md`).
 
-**Overrides:** if the pointer arrows guess wrong, add a comment: `// @viz pointers(nums: l, r)`.
+An index outside the array (like `i == n` when a loop ends) is drawn grey and dashed. It turns red only on the step where the run crashed.
+
+**Overrides:** if the guesses are wrong, add a comment anywhere in the code:
+- `// @viz pointers(nums: l, r)`: these variables are the arrows on `nums`
+- `// @viz window(nums: a, b)`: shade `nums[a..b]`
 
 **Settings:** `leetcodeViz.stepCap` (default 10000) and `leetcodeViz.timeoutMs` (default 5000).
 

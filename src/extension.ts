@@ -30,7 +30,7 @@ async function onMessage(msg: ToExtension, context: vscode.ExtensionContext) {
     cppDir: vscode.Uri.joinPath(context.extensionUri, 'cpp').fsPath,
     stepCap: config.get<number>('stepCap', 10000),
     timeoutMs: config.get<number>('timeoutMs', 5000),
-  }).catch((e) => ({ cases: [], pointers: {}, error: { kind: 'internal' as const, message: String(e) } }));
+  }).catch((e) => ({ cases: [], hints: { pointers: {}, cursors: {}, windows: {} }, error: { kind: 'internal' as const, message: String(e) } }));
   post({ type: 'runResult', result });
 }
 

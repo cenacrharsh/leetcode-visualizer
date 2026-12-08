@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–2 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) and [§13](#13-phase-2-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
+> Status: **Phases 0–3 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08), [§13](#13-phase-2-status-2026-12-08) and [§14](#14-phase-3-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
 ---
 
@@ -396,6 +396,22 @@ All the original open questions are answered (decisions #1–#24). New, smaller 
 - Maps don't yet highlight which key was *looked up* (`count`/`find`); that needs read tracking, like the DP dependency arrows in Phase 8.
 - `pair` is shown as two cells.
 
+
+## 14. Phase 3 status (2026-12-08)
+
+**Built:** sliding windows and 2D grids.
+
+- **Window shading** between paired index variables: `l`/`r`, `left`/`right`, `lo`/`hi`, `low`/`high`, `start`/`end`. It slides and resizes as they move and disappears when the window is empty (`lo > hi`). `// @viz window(arr: a, b)` overrides the pairing. Binary search now shades the search space.
+- **Better pointer guessing:** a variable compared with or set from `arr.size()` (`hi = nums.size() - 1`, `r < s.size()`) counts as a pointer on `arr`, even if it's never used as `arr[...]`. Previously binary search showed only `mid`.
+- **Grid view** for `vector<vector<T>>`: row and column numbers, changed cells flash, `true` cells tinted. Every `grid[r][c]` index pair in the code becomes a **cursor box** that slides around the grid. `matrix[i][j]` and `matrix[j][i]` give two cursors.
+- **Out-of-bounds indexes** are grey and dashed by default (`i == n` at the end of a loop is normal) and **red only on the step where the run crashed**.
+- **Acceptance:** Longest Substring Without Repeating Characters, Minimum Size Subarray Sum, Number of Islands (recursive DFS), Spiral Matrix, Rotate Image. All 25 samples pass, and the panel was checked in headless Chrome.
+
+**Known gaps:**
+- **"Cells being read"** (§9.1) is approximated by the cursors, i.e. where the current indexes point. Real read tracking comes with the DP dependency arrows in Phase 8.
+- **In deep recursion** (DFS on a grid), every frame shows the full grid, which takes a lot of vertical space. Collapsing inactive frames belongs with the call-stack work in Phase 6/7.
+- Windows are inclusive (`[l, r]`); half-open windows (`[l, r)`) are shaded one cell too wide.
+- 3D containers are shown as text.
 ---
 
 ## Q&A notes

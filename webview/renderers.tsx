@@ -1,7 +1,7 @@
 // Visual renderers for traced values (SVG). Animation rules (BRAINSTORM §6.2):
 // elements are keyed by a stable identity so they move instead of being redrawn; CSS transitions
 // on `transform` (duration --dur) do the motion; a flash restarts by re-keying an inner element.
-import type { Json, TraceFrame, TraceVar } from '../src/types';
+import type { Json, TraceFrame, TraceVar, VizHints } from '../src/types';
 
 export const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ');
 export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
@@ -29,8 +29,10 @@ const isObj = (v: Json | undefined): v is { [k: string]: Json } => typeof v === 
 const isMap = (v: Json | undefined): v is MapJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$map);
 const isSet = (v: Json | undefined): v is SetJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$set);
 const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object');
+/** vector<vector<T>> of simple values (rows may differ in length). */
+const isGrid = (v: Json | undefined): v is Cell[][] => Array.isArray(v) && v.length > 0 && v.every((row) => isCells(row) && Array.isArray(row));
 
-export function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; pointers: Record<string, string[]>; stepKey: number }) {
+export function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; hints: VizHints; stepKey: number; crashed: boolean }) {
   const { v, prev } = p;
   if (isMap(v.v)) {
     return <MapView value={v.v} prev={isMap(prev?.v) ? prev.v : undefined} stepKey={p.stepKey} />;
@@ -38,12 +40,15 @@ export function ValueView(p: { v: TraceVar; prev?: TraceVar; frame: TraceFrame; 
   if (isSet(v.v)) {
     return <SetView value={v.v} prev={isSet(prev?.v) ? prev.v : undefined} stepKey={p.stepKey} />;
   }
-  const ptrs = pointerPositions(v.n, p.frame, p.pointers);
+  if (isGrid(v.v)) {
+    return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} stepKey={p.stepKey} crashed={p.crashed} />;
+  }
+  const { ptrs, window } = arrayMarks(v.n, p.frame, p.hints);
   if (isCells(v.v)) {
-    return <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} ptrs={ptrs} stepKey={p.stepKey} />;
+    return <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} ptrs={ptrs} window={window} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   if (typeof v.v === 'string' && /string/.test(v.t)) {
-    return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} ptrs={ptrs} stepKey={p.stepKey} />;
+    return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} ptrs={ptrs} window={window} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   const changed = prev !== undefined && JSON.stringify(prev.v) !== JSON.stringify(v.v);
   return (
@@ -62,14 +67,41 @@ interface Ptr {
   index: number;
 }
 
-/** Integer variables of this frame used as indexes into `arr` (see inferPointers). */
-function pointerPositions(arr: string, frame: TraceFrame, pointers: Record<string, string[]>): Ptr[] {
-  const out: Ptr[] = [];
-  for (const name of pointers[arr] ?? []) {
-    const v = frame.vars.findLast((x) => x.n === name);
-    if (v && typeof v.v === 'number' && Number.isInteger(v.v)) out.push({ name, index: v.v });
+const intVar = (frame: TraceFrame, name: string) => {
+  const v = frame.vars.findLast((x) => x.n === name);
+  return v && typeof v.v === 'number' && Number.isInteger(v.v) ? v.v : undefined;
+};
+
+/** Index-variable pairs that bound a window, e.g. `l..r` in a sliding window or `lo..hi` in binary search. */
+const WINDOW_PAIRS: [string, string][] = [
+  ['l', 'r'],
+  ['left', 'right'],
+  ['lo', 'hi'],
+  ['low', 'high'],
+  ['start', 'end'],
+];
+
+/**
+ * Pointer arrows on an array (integer variables of this frame used as its indexes, see inferHints)
+ * and the window between a pair of them, if any (`// @viz window(...)` first, then WINDOW_PAIRS).
+ */
+function arrayMarks(arr: string, frame: TraceFrame, hints: VizHints): { ptrs: Ptr[]; window?: [number, number] } {
+  const names = new Set(hints.pointers[arr] ?? []);
+  let window: [number, number] | undefined;
+  for (const [a, b] of hints.windows[arr] ? [hints.windows[arr]] : WINDOW_PAIRS) {
+    const from = intVar(frame, a);
+    const to = intVar(frame, b);
+    if (from === undefined || to === undefined || !(names.has(a) || names.has(b) || hints.windows[arr])) continue;
+    names.add(a).add(b); // show both ends even if only one is used as an index
+    window = [from, to];
+    break;
   }
-  return out;
+  const ptrs: Ptr[] = [];
+  for (const name of names) {
+    const index = intVar(frame, name);
+    if (index !== undefined) ptrs.push({ name, index });
+  }
+  return { ptrs, window };
 }
 
 const CW = 44; // cell width
@@ -77,7 +109,7 @@ const CH = 34; // cell height
 const IDX = 20; // index label row
 const PTR = 26; // height of one pointer row
 
-function ArrayView(p: { items: Cell[]; prev?: Cell[]; ptrs: Ptr[]; stepKey: number }) {
+function ArrayView(p: { items: Cell[]; prev?: Cell[]; ptrs: Ptr[]; window?: [number, number]; stepKey: number; crashed: boolean }) {
   const n = p.items.length;
   const levels = new Map<number, number>();
   const placed = p.ptrs.map((ptr) => {
@@ -91,6 +123,9 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; ptrs: Ptr[]; stepKey: numb
   const rows = Math.max(0, ...placed.map((x) => x.level + 1));
   const width = (Math.max(n, 1) + leftPad + rightPad) * CW + 2;
   const height = CH + IDX + rows * PTR + 4;
+  // The window covers cells from..to (inclusive), clipped to the array; an empty window (from > to) is not drawn.
+  const win = p.window && n > 0 ? [clamp(p.window[0], 0, n - 1), clamp(p.window[1], 0, n - 1)] : undefined;
+  const showWindow = !!win && p.window![0] <= p.window![1] && p.window![1] >= 0 && p.window![0] < n;
 
   return (
     <svg className="viz" width={width} height={height}>
@@ -106,8 +141,18 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; ptrs: Ptr[]; stepKey: numb
             </g>
           );
         })}
+        {win && (
+          <rect
+            className={cls('window slide', !showWindow && 'hidden')}
+            x={0}
+            y={-1}
+            height={CH + 2}
+            rx={4}
+            style={{ transform: `translateX(${win[0] * CW}px)`, width: `${(win[1] - win[0] + 1) * CW}px` }}
+          />
+        )}
         {placed.map((ptr) => (
-          <g key={ptr.name} className={cls('ptr slide', ptr.oob && 'oob')} style={{ transform: `translate(${ptr.slot * CW + CW / 2}px, ${CH + IDX + ptr.level * PTR}px)` }}>
+          <g key={ptr.name} className={cls('ptr slide', ptr.oob && 'oob', ptr.oob && p.crashed && 'error')} style={{ transform: `translate(${ptr.slot * CW + CW / 2}px, ${CH + IDX + ptr.level * PTR}px)` }}>
             <path d="M0,0 L-6,8 L6,8 Z" />
             <text y={19}>{ptr.oob ? `${ptr.name}=${ptr.index}` : ptr.name}</text>
           </g>
@@ -224,6 +269,80 @@ function SetView(p: { value: SetJson; prev?: SetJson; stepKey: number }) {
           </g>
         </g>
       ))}
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 2D grids: a matrix with (row, col) cursors
+// ---------------------------------------------------------------------------
+
+interface GridCursor {
+  name: string; // "r,c"
+  row: number;
+  col: number;
+}
+
+/** `grid[r][c]` index pairs (see inferHints) whose variables are integers in this frame. */
+function cursorPositions(grid: string, frame: TraceFrame, hints: VizHints): GridCursor[] {
+  const out: GridCursor[] = [];
+  for (const [r, c] of hints.cursors[grid] ?? []) {
+    const row = intVar(frame, r);
+    const col = intVar(frame, c);
+    if (row !== undefined && col !== undefined) out.push({ name: `${r},${c}`, row, col });
+  }
+  return out;
+}
+
+const GH = 28; // grid row height
+const GLEFT = 24; // row-index labels
+const GTOP = 16; // column-index labels
+
+function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; stepKey: number; crashed: boolean }) {
+  const nRows = p.rows.length;
+  const nCols = Math.max(1, ...p.rows.map((r) => r.length));
+  const cw = clamp(Math.max(...p.rows.flat().map((x) => textWidth(fmtCell(x)))), 30, 64);
+  const placed = p.cursors.map((c, k) => ({
+    ...c,
+    k,
+    r: clamp(c.row, -1, nRows),
+    c: clamp(c.col, -1, nCols),
+    oob: c.row < 0 || c.row >= nRows || c.col < 0 || c.col >= (p.rows[c.row]?.length ?? 0),
+  }));
+  const padTop = placed.some((c) => c.r < 0) ? 1 : 0;
+  const padLeft = placed.some((c) => c.c < 0) ? 1 : 0;
+  const padBottom = placed.some((c) => c.r >= nRows) ? 1 : 0;
+  const padRight = placed.some((c) => c.c >= nCols) ? 1 : 0;
+  const width = GLEFT + (nCols + padLeft + padRight) * cw + 2;
+  const height = GTOP + (nRows + padTop + padBottom) * GH + 2;
+
+  return (
+    <svg className="viz grid" width={width} height={height}>
+      <g transform={`translate(${GLEFT + padLeft * cw + 1}, ${GTOP + padTop * GH + 1})`}>
+        {Array.from({ length: nCols }, (_, c) => (
+          <text key={`h${c}`} className="idx" x={c * cw + cw / 2} y={-8 - padTop * GH}>{c}</text>
+        ))}
+        {p.rows.map((row, r) => (
+          <g key={`r${r}`}>
+            <text className="idx" x={-12 - padLeft * cw} y={r * GH + GH / 2}>{r}</text>
+            {row.map((x, c) => {
+              const changed = p.prev !== undefined && p.prev[r]?.[c] !== x;
+              return (
+                <g key={changed ? `${c}-${p.stepKey}` : `${c}`} className={cls('cell', changed && 'changed', x === true && 'truthy')} transform={`translate(${c * cw}, ${r * GH})`}>
+                  <rect width={cw} height={GH} />
+                  <text x={cw / 2} y={GH / 2}>{fmtCell(x)}</text>
+                </g>
+              );
+            })}
+          </g>
+        ))}
+        {placed.map((cur) => (
+          <g key={cur.name} className={cls('cursor slide', cur.oob && 'oob', cur.oob && p.crashed && 'error')} style={{ transform: `translate(${cur.c * cw}px, ${cur.r * GH}px)` }}>
+            <rect width={cw} height={GH} rx={3} />
+            <text className="cursor-label" x={3} y={7 + cur.k * 9}>{cur.oob ? `${cur.name}=${cur.row},${cur.col}` : cur.name}</text>
+          </g>
+        ))}
+      </g>
     </svg>
   );
 }

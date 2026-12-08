@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar } from '../src/types';
+import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
 import { cls, clamp, ValueView } from './renderers';
 import './style.css';
 
@@ -17,21 +17,35 @@ interface VsCodeApi {
 declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
+// The starter example shows off the newest phase's views. Update it at the end of every phase.
+// Phase 3: 2D grid with (row, col) cursors, through a recursive DFS.
 const DEFAULT_CODE = `class Solution {
 public:
-    vector<int> twoSum(vector<int>& nums, int target) {
-        unordered_map<int, int> seen;  // value -> index
-        for (int i = 0; i < nums.size(); i++) {
-            int need = target - nums[i];
-            if (seen.count(need)) return {seen[need], i};
-            seen[nums[i]] = i;
+    int numIslands(vector<vector<char>>& grid) {
+        int islands = 0;
+        for (int i = 0; i < grid.size(); i++) {
+            for (int j = 0; j < grid[0].size(); j++) {
+                if (grid[i][j] == '1') {
+                    islands++;
+                    sink(grid, i, j);
+                }
+            }
         }
-        return {};
+        return islands;
+    }
+
+    void sink(vector<vector<char>>& g, int r, int c) {
+        if (r < 0 || c < 0 || r >= g.size() || c >= g[0].size() || g[r][c] != '1') return;
+        g[r][c] = '0';
+        sink(g, r + 1, c);
+        sink(g, r - 1, c);
+        sink(g, r, c + 1);
+        sink(g, r, c - 1);
     }
 };
 `;
-const DEFAULT_INPUT = 'nums = [2,7,11,15], target = 9\nnums = [3,2,4], target = 6\nnums = [3,3], target = 6';
-const DEFAULT_EXPECTED = '[0,1]\n[1,2]\n[0,1]';
+const DEFAULT_INPUT = 'grid = [["1","1","0","0","0"],["1","1","0","0","0"],["0","0","1","0","0"],["0","0","0","1","1"]]\ngrid = [["1","1","1"],["0","1","0"],["1","1","1"]]';
+const DEFAULT_EXPECTED = '3\n1';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
@@ -193,7 +207,8 @@ function App() {
             step={step}
             prev={prev}
             stepKey={idx}
-            pointers={run?.pointers ?? {}}
+            crashed={!!current?.error && atEnd}
+            hints={run?.hints ?? { pointers: {}, cursors: {}, windows: {} }}
             pinned={pinned}
             hidden={hidden}
             onPin={(n) => setPinned((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]))}
@@ -288,7 +303,8 @@ interface CanvasProps {
   step?: TraceStep;
   prev?: TraceStep;
   stepKey: number;
-  pointers: Record<string, string[]>;
+  crashed: boolean; // this step is where the run crashed: out-of-bounds indexes are shown as errors
+  hints: VizHints;
   pinned: string[];
   hidden: string[];
   onPin(n: string): void;
@@ -342,7 +358,7 @@ function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame;
             <button className={cls('icon', p.pinned.includes(v.n) && 'on')} title="Pin to top" onClick={() => p.onPin(v.n)}>📌</button>
             <button className="icon" title="Hide" onClick={() => p.onHide(v.n)}>✕</button>
           </div>
-          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} pointers={p.pointers} stepKey={p.stepKey} />
+          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
         </div>
       ))}
     </div>

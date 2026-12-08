@@ -95,8 +95,21 @@ svg.viz .slide { transition: transform var(--dur) ease-in-out; }
 svg.viz .cell.changed rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
 svg.viz .ptr path { fill: var(--accent); }
 svg.viz .ptr text { fill: var(--accent); font-weight: 700; font-size: 12px; }
-svg.viz .ptr.oob path { fill: var(--error); }
-svg.viz .ptr.oob text { fill: var(--error); }
+/* out of bounds: normal when a loop ends (i == n); red only on the step where the run crashed */
+svg.viz .ptr.oob path { fill: var(--muted); }
+svg.viz .ptr.oob text { fill: var(--muted); }
+svg.viz .ptr.oob.error path { fill: var(--error); }
+svg.viz .ptr.oob.error text { fill: var(--error); }
+svg.viz .window { fill: var(--accent); fill-opacity: 0.16; stroke: var(--accent); stroke-width: 1.5; pointer-events: none;
+  transition: transform var(--dur) ease-in-out, width var(--dur) ease-in-out, opacity var(--dur); }
+svg.viz .window.hidden { opacity: 0; }
+svg.grid .cell.truthy rect { fill: var(--vscode-terminal-ansiGreen, #3f8f5f); fill-opacity: 0.35; }
+svg.grid .cursor rect { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+svg.grid .cursor .cursor-label { fill: var(--accent); font-size: 9px; font-weight: 700; text-anchor: start; }
+svg.grid .cursor.oob rect { stroke: var(--muted); stroke-dasharray: 4 3; }
+svg.grid .cursor.oob .cursor-label { fill: var(--muted); }
+svg.grid .cursor.oob.error rect { stroke: var(--error); }
+svg.grid .cursor.oob.error .cursor-label { fill: var(--error); }
 svg.map .key text { font-weight: 600; }
 svg.map .key rect { fill: var(--vscode-editor-inactiveSelectionBackground, #2f3237); }
 svg.viz .row.added rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }

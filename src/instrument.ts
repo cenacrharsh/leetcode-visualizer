@@ -3,7 +3,7 @@
 // trace line numbers match the user's pasted code.
 import * as path from 'path';
 import { Language, Node, Parser } from 'web-tree-sitter';
-import type { Json } from './types';
+import type { Json, VizHints } from './types';
 
 let parserPromise: Promise<Parser> | undefined;
 
@@ -499,7 +499,7 @@ export interface Prepared {
   defines: string[];
   method: MethodInfo;
   cases: TestCase[];
-  pointers: Record<string, string[]>;
+  hints: VizHints;
 }
 
 export async function prepare(code: string, input: string, wasmDir: string): Promise<Prepared> {
@@ -529,27 +529,74 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   if (userTypes.has('TreeNode')) defines.push('VIZ_USER_TREENODE');
 
   const source = ['#include "viz.hpp"', '#line 1 "solution.cpp"', ins.rw.apply(code), '#line 1 "harness.cpp"', harness(method, cases), ''].join('\n');
-  const pointers = inferPointers(root, code);
+  const hints = inferHints(root, code);
   tree.delete();
-  return { source, defines, method, cases, pointers };
+  return { source, defines, method, cases, hints };
 }
 
+const COMPARISON = new Set(['<', '<=', '>', '>=', '==', '!=']);
+
 /**
- * Index variables drawn as arrows on arrays: every identifier used inside `arr[...]`.
- * `// @viz pointers(arr: a, b)` overrides the guess for `arr`.
+ * How to draw arrays and grids, guessed from how the code indexes them:
+ * - pointers: identifiers used inside `arr[...]`, plus variables compared with or set from
+ *   `arr.size()` (so `hi = nums.size() - 1` is a pointer on nums even if only `nums[mid]` is read).
+ * - cursors: `(row, col)` identifier pairs used as `grid[row][col]`.
+ * `// @viz pointers(arr: a, b)` and `// @viz window(arr: a, b)` override the guesses.
  */
-function inferPointers(root: Node, code: string): Record<string, string[]> {
-  const found: Record<string, Set<string>> = {};
+function inferHints(root: Node, code: string): VizHints {
+  const pointers: Record<string, Set<string>> = {};
+  const cursors: Record<string, Map<string, [string, string]>> = {};
+  const addPointer = (arr: string, id: string) => (pointers[arr] ??= new Set()).add(id);
+  const identifiers = (n: Node | null) => (n?.descendantsOfType('identifier') ?? []).flatMap((x) => (x ? [x.text] : []));
+
   for (const sub of root.descendantsOfType('subscript_expression')) {
-    const arr = sub?.childForFieldName('argument');
-    if (!sub || arr?.type !== 'identifier') continue; // dp[i][j] (grids) comes in Phase 3
-    for (const id of sub.childForFieldName('indices')?.descendantsOfType('identifier') ?? []) {
-      if (id) (found[arr.text] ??= new Set()).add(id.text);
+    if (!sub) continue;
+    const arr = sub.childForFieldName('argument');
+    const indices = sub.childForFieldName('indices');
+    if (arr?.type === 'identifier') {
+      identifiers(indices).forEach((id) => addPointer(arr.text, id));
+    } else if (arr?.type === 'subscript_expression') {
+      const grid = arr.childForFieldName('argument');
+      const row = identifiers(arr.childForFieldName('indices'))[0];
+      const col = identifiers(indices)[0];
+      if (grid?.type === 'identifier' && row && col) (cursors[grid.text] ??= new Map()).set(`${row},${col}`, [row, col]);
     }
   }
-  const result: Record<string, string[]> = Object.fromEntries(Object.entries(found).map(([k, v]) => [k, [...v]]));
-  for (const m of code.matchAll(/@viz\s+pointers\(\s*(\w+)\s*:\s*([^)]*)\)/g)) {
-    result[m[1]] = m[2].split(',').map((x) => x.trim()).filter(Boolean);
+
+  // `x = arr.size() - 1`, `int x = arr.size()`, `x < arr.size()`  →  x is a pointer on arr
+  for (const call of root.descendantsOfType('call_expression')) {
+    const fn = call?.childForFieldName('function');
+    const obj = fn?.childForFieldName('argument');
+    const field = fn?.childForFieldName('field')?.text;
+    if (!call || fn?.type !== 'field_expression' || obj?.type !== 'identifier' || (field !== 'size' && field !== 'length')) continue;
+    let child: Node = call;
+    let p = call.parent;
+    while (p && (p.type === 'parenthesized_expression' || p.type === 'cast_expression' || (p.type === 'binary_expression' && ['+', '-'].includes(p.childForFieldName('operator')?.text ?? '')))) {
+      child = p;
+      p = p.parent;
+    }
+    let id: string | undefined;
+    if (p?.type === 'init_declarator') id = declaredNames(p)[0];
+    else if (p?.type === 'assignment_expression') id = p.childForFieldName('left')?.type === 'identifier' ? p.childForFieldName('left')!.text : undefined;
+    else if (p?.type === 'binary_expression' && COMPARISON.has(p.childForFieldName('operator')?.text ?? '')) {
+      const left = p.childForFieldName('left');
+      const other = left?.id === child.id ? p.childForFieldName('right') : left;
+      if (other?.type === 'identifier') id = other.text;
+    }
+    if (id) addPointer(obj.text, id);
   }
-  return result;
+
+  const hints: VizHints = {
+    pointers: Object.fromEntries(Object.entries(pointers).map(([k, v]) => [k, [...v]])),
+    cursors: Object.fromEntries(Object.entries(cursors).map(([k, v]) => [k, [...v.values()]])),
+    windows: {},
+  };
+  for (const m of code.matchAll(/@viz\s+pointers\(\s*(\w+)\s*:\s*([^)]*)\)/g)) {
+    hints.pointers[m[1]] = m[2].split(',').map((x) => x.trim()).filter(Boolean);
+  }
+  for (const m of code.matchAll(/@viz\s+window\(\s*(\w+)\s*:\s*(\w+)\s*,\s*(\w+)\s*\)/g)) {
+    hints.windows[m[1]] = [m[2], m[3]];
+    hints.pointers[m[1]] = [...new Set([...(hints.pointers[m[1]] ?? []), m[2], m[3]])];
+  }
+  return hints;
 }

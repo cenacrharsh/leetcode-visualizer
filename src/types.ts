@@ -35,10 +35,17 @@ export interface CaseResult {
   error?: RunError; // runtime / timeout
 }
 
+/** What the code says about how to draw its variables (from the AST and `// @viz` comments). */
+export interface VizHints {
+  pointers: Record<string, string[]>; // array -> index variables drawn as arrows on it
+  cursors: Record<string, [string, string][]>; // 2D grid -> (row var, col var) pairs drawn as cell cursors
+  windows: Record<string, [string, string]>; // array -> window bounds from `// @viz window(arr: a, b)`
+}
+
 export interface RunResult {
   cases: CaseResult[];
   error?: RunError; // parse / input / compile / internal: affects every case
-  pointers: Record<string, string[]>; // array variable -> index variables drawn as arrows on it
+  hints: VizHints;
 }
 
 export type ToExtension = { type: 'run'; code: string; input: string };
