@@ -1,0 +1,125 @@
+// Compiles the instrumented solution with clang++, runs it, and reads back the trace.
+// No VS Code dependency, so scripts/try.ts can run it from the command line.
+import { execFile } from 'child_process';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { prepare, UserError } from './instrument';
+import type { Json, RunResult, TraceStep } from './types';
+
+export interface RunOptions {
+  wasmDir: string; // where web-tree-sitter.wasm and tree-sitter-cpp.wasm live
+  cppDir: string; // where viz.hpp and shim/ live
+  stepCap?: number;
+  timeoutMs?: number;
+}
+
+interface ExecOutcome {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  killed: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+function exec(file: string, args: string[], opts: { timeout: number; env?: NodeJS.ProcessEnv }): Promise<ExecOutcome> {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: opts.timeout, env: opts.env, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const e = err as (NodeJS.ErrnoException & { code?: number | string; signal?: NodeJS.Signals; killed?: boolean }) | null;
+      resolve({
+        code: e ? (typeof e.code === 'number' ? e.code : 1) : 0,
+        signal: e?.signal ?? null,
+        killed: !!e?.killed,
+        stdout: String(stdout),
+        stderr: String(stderr) || (e && typeof e.code === 'string' ? e.message : ''),
+      });
+    });
+  });
+}
+
+export async function runSolution(code: string, input: string, opts: RunOptions): Promise<RunResult> {
+  const empty: RunResult = { steps: [], hasResult: false, truncated: false, stdout: '', pointers: {} };
+
+  let prepared;
+  try {
+    prepared = await prepare(code, input, opts.wasmDir);
+  } catch (e) {
+    if (e instanceof UserError) return { ...empty, error: { kind: e.kind, message: e.message, line: e.line } };
+    return { ...empty, error: { kind: 'internal', message: String(e) } };
+  }
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'leetcode-viz-'));
+  try {
+    const src = path.join(dir, 'main.cpp');
+    const exe = path.join(dir, 'solution');
+    const tracePath = path.join(dir, 'trace.jsonl');
+    await fs.writeFile(src, prepared.source);
+
+    const compile = await exec(
+      'clang++',
+      [
+        '-std=c++17',
+        '-g',
+        '-O0',
+        '-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG', // out-of-bounds [] reports a message instead of reading garbage
+        ...prepared.defines.map((d) => `-D${d}`),
+        '-I',
+        path.join(opts.cppDir, 'shim'),
+        '-I',
+        opts.cppDir,
+        src,
+        '-o',
+        exe,
+      ],
+      { timeout: 60_000 },
+    );
+    if (compile.code !== 0) {
+      const message = compile.stderr.split(dir + path.sep).join('');
+      const line = /solution\.cpp:(\d+):\d+: (?:fatal )?error/.exec(message)?.[1];
+      return { ...empty, error: { kind: 'compile', message, line: line ? Number(line) : undefined } };
+    }
+
+    const run = await exec(exe, [], {
+      timeout: opts.timeoutMs ?? 5_000,
+      env: { ...process.env, VIZ_TRACE: tracePath, VIZ_STEP_CAP: String(opts.stepCap ?? 10_000) },
+    });
+
+    const steps: TraceStep[] = [];
+    let result: Json | undefined;
+    let hasResult = false;
+    let truncated = false;
+    let prevRaw = '';
+    const raw = await fs.readFile(tracePath, 'utf8').catch(() => '');
+    for (const line of raw.split('\n')) {
+      if (!line) continue;
+      let rec: { line?: number; stack?: TraceStep['stack']; result?: Json; truncated?: boolean };
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        continue; // a partial last line after a crash
+      }
+      if (rec.truncated) truncated = true;
+      else if ('result' in rec) {
+        result = rec.result;
+        hasResult = true;
+      } else if (rec.line !== undefined && rec.stack) {
+        // e.g. `if (c) return x;` on one line records the same state twice; keep one
+        if (line !== prevRaw) steps.push({ line: rec.line, stack: rec.stack });
+        prevRaw = line;
+      }
+    }
+
+    const out: RunResult = { steps, result, hasResult, truncated, stdout: run.stdout, pointers: prepared.pointers };
+    const lastLine = steps.at(-1)?.line;
+    if (run.killed) {
+      out.error = { kind: 'timeout', message: `Stopped after ${(opts.timeoutMs ?? 5_000) / 1000}s (infinite loop?).`, line: lastLine };
+    } else if (run.code !== 0 || run.signal) {
+      const stderr = run.stderr.trim().replace(/^.*libc\+\+ Hardening assertion (.*) failed: (.*)$/m, '$2 (libc++ check `$1` failed)');
+      const why = stderr || (run.signal ? `Killed by ${run.signal}` : `Exited with code ${run.code}`);
+      out.error = { kind: 'runtime', message: `Crashed after step ${steps.length}: ${why}`, line: lastLine };
+    }
+    return out;
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}

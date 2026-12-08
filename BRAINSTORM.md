@@ -1,0 +1,414 @@
+# LeetCode Visualizer: VS Code Extension (Brainstorm)
+
+> Status: **POC built (Phase 0 + Phase 1, no AI yet)**. See [§12](#12-poc-status-2026-12-08). All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
+
+---
+
+## 1. The idea in one line
+
+Paste a C++ LeetCode solution into VS Code, give it a test input, and **dry-run it visually**: watch the data structures change step by step (arrays with moving pointers, stacks pushing and popping, trees being traversed, DP tables filling in). An **optional AI assistant** (Claude, each user's own API key) reads that *real* recorded run, **narrates it like a paper dry run** and **points at where your logic goes wrong**. It **never hands you the correct code**, because the point is to learn by figuring it out yourself.
+
+## 2. Who is it for, and what problem does it solve?
+
+**Users:** Harsh and friends, all on macOS, solving LeetCode in C++. It is shared as a repo or `.vsix`; publishing on the Marketplace is optional.
+
+- **Debugging a wrong answer:** "My output is `[1,3]` but expected `[1,2,3]`. At which step did it go wrong?"
+- **Dry-running and understanding:** see what *your* code actually does, step by step, instead of simulating it in your head or on paper.
+- **Learning, not copying:** hints and explanations only, never a solution.
+
+Plain debugging (print statements, LLDB) shows **variables as text**. General AI chat can explain code but **can't see what actually ran**, and it tends to just rewrite your solution. The gap is a **visual, execution-grounded dry run** plus an AI that says *"look at step 37, line 12"* instead of *"here's the fixed code"*.
+
+## 3. Prior art (to learn from and to differ from)
+
+| Tool | What it does | Gap / what we can do better |
+|---|---|---|
+| **Python Tutor** (pythontutor.com) | Records the whole run and replays it as boxes and arrows (has C++ via Valgrind, Linux only) | Web only, generic boxes and arrows, no algorithm-aware views, no LeetCode harness |
+| **Debug Visualizer** (VS Code ext, `hediet.debug-visualizer`) | Visualizes an expression during a live debug session | You have to write the expressions yourself, it needs a debug setup, and it knows nothing about LeetCode |
+| **VisuAlgo** | Polished animations of *textbook* algorithms | Can't run *your* code |
+| **LeetCode VS Code ext** | Fetch and submit problems | No visualization, no debugging |
+| **ChatGPT / Claude / Copilot chat** | Explain code, guess at bugs | **Don't see execution**, and they usually give away the fix |
+
+**Differentiator:** LeetCode-aware (understands `class Solution`, `ListNode`, `TreeNode` and input formats like `[1,null,2]`), **only needs a compiler**, **animated, algorithm-aware views**, **time travel**, and an **AI tutor grounded in the real trace that never spoils the solution**.
+
+## 4. Core user flow
+
+```
+1. Open the "LeetCode Visualizer" panel
+2. Paste the C++ solution             ─┐
+3. Paste the test input                 ├─ later: fetch from a LeetCode URL, or ✨ AI edge cases
+   e.g. nums = [2,7,11,15], target = 9 ─┘
+   (optional) expected output           ← or ✨ computed by a hidden AI reference (code never shown)
+4. Click ▶ Run & Record
+5. Panel shows:
+   ┌────────────────────────────────┬──────────────────────────────┐
+   │ Code (current line highlighted)│  Visualization canvas        │
+   │                                │  [2][7][11][15]  (animated)  │
+   │                                │   ↑i      ↑j                 │
+   │                                │  seen = {2:0}                │
+   ├────────────────────────────────┴──────────────────────────────┤
+   │ ⏮ ◀ ▶ ⏭   ──────●──────────────  step 14 / 87   [Output] ❌   │
+   ├───────────────────────────────────────────────────────────────┤
+   │ ✨ AI: [Narrate step] [Narrate iteration] [Find my bug]        │
+   │   📍 Step 37 · line 12 · `r`          [Why?] [Hint toward fix] │
+   └───────────────────────────────────────────────────────────────┘
+6. Scrub the timeline (animations run forward and backward), pin/hide variables, ask the AI
+```
+
+Without an API key configured, the AI row is hidden. **Everything else works fully offline.**
+
+## 5. Capturing execution (C++)
+
+Everything depends on a **trace**: a list of steps, each with the current line, the call stack and every variable's value. Both the visualizations *and* the AI read this trace.
+
+**Chosen approach: source instrumentation + compile** (decision #5).
+
+| | **Instrumentation (chosen)** | Drive a debugger (LLDB) | LLM simulates execution |
+|---|---|---|---|
+| How | Parse the pasted code (tree-sitter), inject `TRACE(line, vars…)` after each statement, `#include "viz.hpp"`, compile with `clang++`, run it, read the JSON trace | Compile with `-g -O0`, step through with LLDB/DAP, read the locals at every step | Ask a model to predict the steps |
+| Friends need | **Only the Xcode CLT** | Plus a working LLDB setup (code-signing/permissions) | An API key |
+| Speed | Fast (native run) | Slow (one round trip per step) | Slow and costly |
+| Trust | Exact | Exact | ❌ **Unreliable.** The AI *reads* traces but never *produces* them. |
+
+### What the tracer must handle
+
+- **Harness generation:** LeetCode code has no `main`. Parse the `Solution` method signature, parse the input into the right C++ types, call the method and serialize the return value.
+- **Input parsing:** `[1,2,3]`, `[[1,0],[0,1]]`, `"abc"`, `true`, and trees and lists as level-order arrays with `null`.
+- **LeetCode prelude:** a `bits/stdc++.h` shim (Apple clang doesn't ship one), `using namespace std;`, and the `ListNode`/`TreeNode`/`Node` definitions.
+- **Standard:** `clang++ -std=c++17` (decision #22). The instrumenter targets C++17 syntax: `auto`, range-for, structured bindings and lambdas are the hard cases.
+- **Scope analysis:** which locals are declared and in scope at each line. Fallback: "watch only these variables".
+- **STL serializers in `viz.hpp`:** `vector`, `string`, `map`, `unordered_map`, `set`, `unordered_set`, `pair`, `stack`/`queue`/`priority_queue` (via the protected `c` member trick), `deque`, `ListNode*`, `TreeNode*`.
+- **Object identity:** pointer address as the object id, so aliasing (`slow == fast`) comes for free. Cycle-safe serialization.
+- **Line mapping:** map instrumented line numbers back to the user's lines for compile errors, crashes and the AI's references.
+- **Crashes:** flush after every step, so after a segfault or out-of-range error we can show *the last good step*. Optionally compile with `-fsanitize=address,undefined`.
+- **Safety limits:** **step cap 10,000 by default, adjustable in settings**, with a "trace truncated" warning (decision #23). Plus a wall-clock timeout, recursion depth and output size limits.
+
+## 6. Data structures and visualization
+
+### 6.1 Detection: how do we know what a variable *is*?
+
+**Decision #18: auto-detect plus comment overrides.**
+
+1. **By static type (from the AST):** `vector<int>`, `vector<vector<int>>`, `unordered_map<…>`, `stack<…>`, `priority_queue<…>`, `ListNode*`, `TreeNode*`.
+2. **By usage:** a `vector` used only with `push_back` + `pop_back` + `back()` is a stack. `parent[find(x)]` is union-find.
+3. **By name:** `st`/`stack`, `q`/`queue`, `dp`, `memo`, `visited`/`vis`, `adj`/`graph`, `parent`/`par`.
+4. **Pointer inference:** `int` variables used as indexes (`nums[i]`) are drawn *as arrows on that array*.
+5. **Comment overrides** (win over everything else): `// @viz stack`, `// @viz pointers(nums: l, r)`, `// @viz grid`, `// @viz hide`.
+
+### 6.2 Visualization catalogue
+
+**Decision #19: animated from the start.** Every renderer ships with its transitions in the same phase, not as a later polish pass.
+
+| Structure / pattern | Visualization | Animation of flow in and out |
+|---|---|---|
+| Array / string | Row of cells | Pointer arrows (`i`, `j`, `lo`, `hi`, `mid`) slide, changed cells flash, swaps animate |
+| Sliding window | Array with a shaded range `[l, r]` | Window grows and shrinks |
+| Hash map / set | Key → value table | New key slides in, updated value flashes, erased key fades out |
+| Stack | Vertical column | Push drops in from the top, pop lifts out |
+| Queue / deque | Horizontal lane | Enqueue at the back, dequeue at the front |
+| Heap / priority queue | Tree view plus array view | Sift-up and sift-down swaps |
+| Linked list | Nodes and arrows | Pointer relinking (reversal!), `slow`/`fast` markers move |
+| Binary tree / BST | Tree layout | Current node highlighted, visited path, traversal order |
+| Graph (adj list / matrix / edges) | Node-link layout | BFS/DFS frontier, visited colouring |
+| 2D grid / DP table | Matrix | Cell being filled, the cells it read from (dependency arrows) |
+| Recursion / backtracking | **Recursion tree** plus call stack | Calls branch out, returns bubble up, pruned branches greyed out |
+| Union-find | Forest | `union` merges trees, path compression |
+| Trie | Tree of characters | Insert and search path |
+| Monotonic stack | Stack plus the array it walks | Elements popped *because of* the current element |
+
+**Animation rules (so "animated from the start" stays manageable):**
+- Every visual element is keyed by a **stable identity** (heap address, container index or key), so the renderer *moves* elements between steps instead of re-drawing them.
+- Steps are **reversible**: stepping backward plays the transition in reverse.
+- **Fast scrubbing or holding a step key skips animations** and snaps to the state. Animation speed can be set, including off.
+- One shared animation layer (React + SVG with a motion library), so each renderer only declares *what* changed.
+
+### 6.3 Canvas contents
+
+**Decision #21: show all variables, with pin and hide.** Every variable is shown by default. Pin moves a variable to the top; hide collapses it into a "hidden (3)" tray. The choice persists for that pasted problem.
+
+### 6.4 Debugging aids (non-AI)
+
+- ⏮ **Time travel:** step forward and back, scrub, jump to step N.
+- 🔴 **Breakpoints and conditional breakpoints** (`stop when i == 3`), plus "run until variable X changes".
+- 👀 **Watch list:** variable history over time.
+- ✅ **Expected vs actual:** several test cases, each marked ✅ or ❌.
+- 🔍 **Diff highlighting:** what changed between step N-1 and N.
+- 💥 **Crash forensics:** the last good step before a segfault, with ASan/UBSan reports mapped to the user's lines.
+- 📋 **Dry-run table** *(proposed, see §11)*: the classic paper dry run, with one row per step or loop iteration and one column per variable. It's the non-AI counterpart of the narrator.
+
+## 7. AI assistant (Claude, bring your own key)
+
+### 7.1 Principles
+
+1. **Optional.** The extension is fully usable with no key. AI features appear only once a key is set.
+2. **Never spoil the solution.** 🎓 The AI **never writes or shows corrected or solution code**, because the user's goal is to learn by dry-running their own code (decision #14). Enforced in three layers:
+   - the system prompt forbids code solutions;
+   - structured response schemas have **no field for code**;
+   - a **spoiler guard** post-check removes code blocks from any free-text answer and asks the model again if needed.
+3. **Grounded in the trace.** The AI gets the *real* recorded execution and must cite **step numbers and lines**. The UI turns those into "jump to step" links. It never simulates execution.
+4. **Bring your own key, Anthropic only** (decisions #9, #12). Each user enters their own Anthropic API key. Keys go in **VS Code `SecretStorage`** (macOS Keychain), **never** in `settings.json`, the repo or the webview. The client is the **official `@anthropic-ai/sdk`** (decision #13). There's no multi-provider abstraction until it's actually needed.
+5. **Structured outputs wherever the UI acts on the answer** (bug location, edge-case inputs), validated against a schema and the trace before use.
+6. **Cost: a per-request cap only** (decision #17). Each request has a max-token budget, and the panel shows the **estimated cost of each call**. There are no monthly budgets; each person watches their own bill.
+7. **On demand.** Nothing calls the API automatically. Every AI action is a button click (decision #15).
+
+### 7.2 Features (prioritized: debugging and dry run first)
+
+| Priority | Feature | What the user gets | Grounding / output |
+|---|---|---|---|
+| 1 | **Dry-run narrator** (on demand) | Buttons: **Narrate this step**, **Narrate this loop iteration**, **Narrate this call**. Plain words, the way you'd dry-run on paper: *"i=2: nums[2]=11, need -2, not in `seen` → insert 11→2"* | Code + the state at the focus step + diffs → text with step/line refs |
+| 2 | **Explain compile error / crash** | A wall of clang template errors, or an ASan report, turned into a plain sentence pointing at the user's line. What's wrong is described in words, with no rewritten code. | Compiler/sanitizer output + code → text |
+| 3 | **Find my bug: tiered** (decision #16) | **Level 1 📍 Location:** first suspicious step, line and variable, and the timeline jumps there. **Level 2 [Why?]:** what the state is vs what it should be, and why. **Level 3 [Hint toward fix]:** a nudge *in words* (for example "think about when `seen` should be updated relative to moving `r`"). **Never code.** | Code + input + expected vs actual + sliced trace → `{ step, line, variable, why, hint }`. The levels are revealed one click at a time. |
+| 4 | **Edge-case generator** | Tricky inputs in LeetCode format: empty, single element, duplicates, negatives, overflow, worst case | Code + signature (+ problem text later) → `[{ input, why }]`, parsed by *our* input parser before it's shown |
+| 5 | **Hidden reference for expected outputs** (decision #20) | The AI writes a brute-force reference **that is never shown**. It's compiled and run locally on the inputs, and **only the expected outputs** are shown, labelled "from AI reference". | Reference code → local compile and run → outputs only |
+
+**Parked (not planned):** divergence finder (step-by-step comparison against a reference would reveal the algorithm), AI visualization suggestions (comment overrides cover it), learning extras such as pattern naming and complexity analysis. Revisit after AI-3.
+
+### 7.3 Context building: the trace slicer
+
+The slicer is the core AI engineering piece: **turn a big trace (up to 10k steps) into a small, accurate prompt.**
+- Always include: the user's code (with line numbers), the input, expected vs actual, final state and the error or crash, if any.
+- Around a focus step: the full state at that step plus the **diffs** for ±N steps, instead of full snapshots.
+- **Iteration and call scopes** for the narrator: the steps from one loop-header hit to the next, or from call to return.
+- Whole run: a summary of each variable's timeline (for example `r: 0→1→2…→9`, `seen` grew to 7 keys), loop boundaries and the call/return skeleton.
+- Large containers are truncated with an explicit `…(+120 more)`.
+- For "find my bug": **bisect**. Send coarse checkpoints first, then zoom in on the suspicious range in a second call. Keep both within the per-request cap.
+
+### 7.4 Safety notes
+
+- **Hidden reference code** (feature 5) is AI-written and **compiled and run locally** under the same limits as user code (timeout, step cap, no network use expected). It is stored only in a temp folder, never shown in the UI and deleted after the run. ❓ Should there be a one-time consent prompt (§11)?
+- Hidden-reference outputs are labelled "from AI reference". If the reference itself is wrong, the ❌ could be misleading, so the label must make that clear.
+- The pasted code goes only to Anthropic, using the user's own key.
+- If the API fails (no key, rate limit, network), show the error, and the non-AI features keep working.
+
+## 8. Architecture
+
+```
+┌──────────────────────────── VS Code ─────────────────────────────┐
+│  Extension Host (TypeScript)                                      │
+│   ├─ Commands / panel management                                  │
+│   ├─ Parser: web-tree-sitter (WASM) + tree-sitter-cpp             │
+│   ├─ Harness builder (signature + input → main.cpp)               │
+│   ├─ Instrumenter (inject TRACE calls, line map, @viz comments)   │
+│   ├─ Runner ──spawn──▶ clang++ -std=c++17 … && ./a.out ─▶ trace   │
+│   ├─ Trace post-processor (DS detection, pointer inference, diffs)│
+│   ├─ AI service                                                   │
+│   │   ├─ Claude client: @anthropic-ai/sdk (streaming)             │
+│   │   ├─ Key store: SecretStorage (Keychain)                      │
+│   │   ├─ Trace slicer / prompt builder                            │
+│   │   ├─ Schema validation + spoiler guard                        │
+│   │   └─ Hidden reference runner (reuses Runner, outputs only)    │
+│   └─ postMessage ⇄ Webview  (no keys or network calls in webview) │
+│                                                                   │
+│  Webview: React + SVG + shared animation layer                    │
+│   ├─ Code pane with line highlight + inputs                       │
+│   ├─ Visualization canvas (one animated renderer per DS type)     │
+│   ├─ Variable tray (pin / hide)                                   │
+│   ├─ Timeline / controls / output / test cases                    │
+│   └─ AI panel (streamed answers, tiered reveal, "jump to step")   │
+└───────────────────────────────────────────────────────────────────┘
+```
+
+**Trace format (draft):**
+```json
+{
+  "steps": [
+    {
+      "line": 5,
+      "event": "line | call | return | crash",
+      "stack": [{ "func": "twoSum", "locals": { "i": 1, "nums": {"ref": "0x6000a1"}, "seen": {"ref": "0x6000b2"} } }],
+      "heap": {
+        "0x6000a1": { "type": "vector<int>", "items": [2,7,11,15] },
+        "0x6000b2": { "type": "unordered_map<int,int>", "entries": [[2,0]] }
+      },
+      "stdout": ""
+    }
+  ],
+  "result": [0, 1],
+  "error": null,
+  "truncated": false
+}
+```
+
+**Build notes (macOS only):**
+- Ship the `bits/stdc++.h` shim and add its folder with `-I`.
+- `web-tree-sitter` is WASM, so there are no native node modules and the `.vsix` installs cleanly on friends' Macs.
+- `clang++ -std=c++17 -g -O0`, optionally `-fsanitize=address,undefined`.
+- The webview is bundled separately (React + SVG). The extension host bundles `@anthropic-ai/sdk`.
+- Claude model: a setting. The default is picked at AI-0 based on how it does on the cost/quality eval set.
+
+## 9. Phased roadmap (basic → complex)
+
+Every phase ends with a **usable extension** and a fixed set of **acceptance problems**. A phase is done when those problems paste, run and **visualize with animations** correctly. Each data-structure phase adds a `viz.hpp` serializer, detection rules (plus `@viz` override names) and an animated renderer. The **AI track (§9.2)** runs alongside.
+
+### 9.1 Visualization track
+
+**Phase 0: Foundations (the end-to-end pipe, primitives only)**
+- Extension skeleton and a **webview panel** (React) with a code box, an input box, an optional expected-output box and a ▶ Run button
+- Harness generator for `int`, `long long`, `bool`, `double`, `string`, `vector<int>`, generating `main()`
+- Instrumenter v0: `TRACE` after each statement, **primitive locals in scope**, `@viz` comment parsing
+- `viz.hpp` v0: JSON trace writer, flushed every step. Step cap of 10k, adjustable.
+- Runner: compile (C++17), run with a timeout, map **compile errors and crashes** back to the user's lines
+- UI v0: highlighted current line, variables panel with **pin/hide**, ⏮ ◀ ▶ ⏭, a timeline slider, output vs expected
+- **Animation layer v0:** keyed elements, reversible transitions, snap when scrubbing fast, a speed setting
+- **Acceptance:** Fibonacci (iterative), Climbing Stairs, Power of Two, Palindrome Number
+
+**Phase 1: Arrays and strings**
+- `vector<T>`, `string`, C arrays as a row of cells. **Pointer inference** (index variables drawn as arrows).
+- Animated: pointers slide, cells flash on write, swaps animate, out-of-bounds index shown in red
+- **Acceptance:** Reverse String, Move Zeroes, Binary Search, Two Sum II, Container With Most Water
+
+**Phase 2: Hash maps and sets**
+- `unordered_map`, `map`, `unordered_set`, `set`, `pair` as a key → value table. Insert, update and erase animate.
+- **Multiple test cases** with ✅/❌
+- **Acceptance:** Two Sum, Valid Anagram, Contains Duplicate, Group Anagrams
+
+**Phase 3: Sliding window and 2D grids**
+- Window detection (`l`/`r`, `left`/`right`, `start`/`end`) as an animated shaded range
+- `vector<vector<T>>` as a matrix, with the cell being written and the cells being read highlighted
+- **Acceptance:** Longest Substring Without Repeating Characters, Minimum Size Subarray Sum, Number of Islands, Spiral Matrix, Rotate Image
+
+**Phase 4: Stack, queue, deque**
+- `stack`, `queue`, `deque` serializers. Push/pop and enqueue/dequeue animations.
+- Monotonic-stack view: which elements got popped *because of* the current element
+- **Acceptance:** Valid Parentheses, Daily Temperatures, Min Stack, Sliding Window Maximum
+
+**Phase 5: Linked lists (first pointer and heap structures)**
+- **Heap model** keyed by address. Pointer markers (`slow`, `fast`, `prev`, `curr`) move, `nullptr` shown.
+- `[1,2,3]` parsed into a `ListNode*` chain, `next` relinking animated, cycle-safe serialization
+- **Acceptance:** Reverse Linked List, Merge Two Sorted Lists, Linked List Cycle, Remove Nth Node From End, Middle of the Linked List
+
+**Phase 6: Binary trees**
+- `[1,null,2,3]` parsed into a `TreeNode*`. Tidy tree layout, animated traversal and visited path.
+- First **call stack panel**
+- **Acceptance:** Maximum Depth, Invert Binary Tree, Level Order Traversal, Validate BST, Lowest Common Ancestor
+
+**Phase 7: Recursion and backtracking**
+- **Recursion tree** from call and return events: calls branch out, returns bubble up, pruned branches greyed out
+- Path / choice-list view for backtracking (`push_back` / `pop_back`)
+- **Acceptance:** Subsets, Permutations, Combination Sum, N-Queens, Fibonacci (naive recursion)
+
+**Phase 8: Dynamic programming**
+- 1D/2D DP table with **dependency arrows**. That needs read tracking on `dp[...]`.
+- Memo map view for top-down DP
+- **Acceptance:** House Robber, Coin Change, Longest Common Subsequence, Edit Distance, Unique Paths
+
+**Phase 9: Heaps / priority queues**
+- `priority_queue` (including custom comparators): tree view plus array view, animated sift-up and sift-down
+- **Acceptance:** Kth Largest Element, Top K Frequent Elements, Merge k Sorted Lists, Last Stone Weight
+
+**Phase 10: Graphs**
+- Adjacency list, matrix or edge list detection. Force-directed layout, animated BFS/DFS frontier, visited colouring, `Node*` graphs, Dijkstra distance table.
+- **Acceptance:** Course Schedule, Number of Provinces, Clone Graph, Network Delay Time, Rotting Oranges
+
+**Phase 11: Advanced and custom structures**
+- Generic user-defined `struct`/`class` serialization (generated from the fields with tree-sitter)
+- Union-find as a forest, Trie as a character tree, segment tree / BIT
+- **Acceptance:** Redundant Connection, Implement Trie, Word Search II, Range Sum Query – Mutable
+
+### 9.2 AI track (Claude, bring your own key, debugging first)
+
+| Step | Delivers | Can start after | Done when |
+|---|---|---|---|
+| **AI-0: Plumbing** | `@anthropic-ai/sdk` client, "Set Anthropic API key" command (SecretStorage), model and max-token settings, streaming into the AI panel, cost estimate per call, error handling, **spoiler guard** | Phase 0 | A streamed reply works, the key never shows up in settings or the webview, and the spoiler guard removes a planted code block |
+| **AI-1: Dry-run narrator + error explainer** | Features **1** and **2**: narrate step, iteration or call, plus compile error and crash explanations, with "jump to step" links. First version of the trace slicer. | Phase 1 | Narrations on the Phase 1 problems cite valid steps and lines and match the real trace |
+| **AI-2: Find my bug (tiered)** ⭐ | Feature **3**: 📍 → Why? → Hint, revealed one click at a time, plus the bisecting slicer for long traces | Phase 2 (expected vs actual on multiple tests) | On the buggy eval set it points at the right step and line in most cases (❓ target %), and **never outputs code** |
+| **AI-3: Test inputs** | Feature **4** (edge-case generator) + **5** (hidden reference, only outputs shown) | AI-2 | Generated inputs parse, the hidden reference catches a seeded bug, and its code never reaches the UI |
+
+**AI evaluation set:** a folder of *deliberately buggy* solutions (off-by-one, wrong window shrink, missing base case, wrong comparator, null dereference) with known bug lines. It's used to test AI-2, check the spoiler guard and choose the default Claude model.
+
+### 9.3 Cross-cutting tracks (slot in between phases)
+- **Debugging aids:** breakpoints → conditional breakpoints → "run until X changes" → watch history → dry-run table (if accepted)
+- **Crash forensics:** last good step, ASan/UBSan reports mapped to the user's lines
+- **LeetCode URL fetch:** examples + expected outputs + problem text (the problem text also improves the edge-case generator)
+- **Distribution:** `vsce package` to a `.vsix`, a README for friends (install the Xcode CLT → install the `.vsix` → optionally set an Anthropic key)
+
+## 10. Decision log
+
+| # | Decision | Choice | Why | Date |
+|---|---|---|---|---|
+| 1 | MVP language | **C++** | The language Harsh solves LeetCode in | 2026-12-07 |
+| 2 | Main goal | **Both equally**: debugging aids and good visuals | | 2026-12-07 |
+| 3 | Input flow | **Paste code into a dedicated panel** | How Harsh will actually use it | 2026-12-07 |
+| 4 | Audience | **Harsh + friends.** Shared repo or `.vsix`; publishing optional | It has to work on their machines with minimal setup | 2026-12-07 |
+| 5 | C++ tracer | **Source instrumentation + compile** | Only needs a compiler. Fast. Full time travel. | 2026-12-07 |
+| 6 | Platform | **macOS + Apple clang (libc++) only**, for now | Everyone uses a Mac. Only requirement: `xcode-select --install`. | 2026-12-07 |
+| 7 | Test input | **Manual paste first, LeetCode URL fetch later** | Simpler and works offline | 2026-12-07 |
+| 8 | Build order | **Phased: basic data structures → complex** (§9.1) | Each phase ships something usable | 2026-12-07 |
+| 9 | AI | **Included, optional, bring your own key**: each user enters their own key (cloud, not local models), grounded in the real trace | Friends pay for and control their own usage | 2026-12-08 |
+| 10 | AI key storage | **VS Code SecretStorage** (Keychain). Never in settings, the repo or the webview. | The repo is shared with friends | 2026-12-08 |
+| 11 | AI build order | **Separate AI track (§9.2)** alongside the visualization phases | AI depends on the trace and test-case features | 2026-12-08 |
+| 12 | AI provider | **Anthropic (Claude) only** | The only provider needed on day one. No multi-provider abstraction yet. | 2026-12-08 |
+| 13 | AI client | **Official `@anthropic-ai/sdk`** | Typed, handles streaming and retries | 2026-12-08 |
+| 14 | AI and solutions | **The AI never writes or shows solution or corrected code** | "If AI shows me the correct code then how will I learn": the point is to dry-run and understand your own code | 2026-12-08 |
+| 15 | AI focus | **Debugging / dry run first.** Narrator and error explanation, then Find my bug. All AI actions on demand. | Harsh's top priority is seeing what is happening in the code | 2026-12-08 |
+| 16 | Bug reveal | **Tiered, user-chosen:** 📍 location → Why? → hint in words. Never code. | The user controls how much help they get | 2026-12-08 |
+| 17 | AI cost | **Per-request token cap + estimated cost per call.** No monthly budget. | Simple. Each person watches their own bill. | 2026-12-08 |
+| 18 | DS detection | **Auto-detect + `// @viz` comment overrides** | Comments fix wrong guesses | 2026-12-08 |
+| 19 | Animation | **Animated from the start** (every renderer ships with transitions) | Harsh's choice. Kept manageable by the shared animation layer (§6.2). | 2026-12-08 |
+| 20 | Expected outputs | **The user's own, or a hidden AI brute-force reference** that is run locally, with **only the outputs shown** | Gets expected outputs without revealing a solution | 2026-12-08 |
+| 21 | Canvas contents | **All variables + pin/hide** | Nothing is missing by default, and noise can be hidden | 2026-12-08 |
+| 22 | C++ standard | **C++17** | Covers LeetCode usage. Fewer instrumenter edge cases. | 2026-12-08 |
+| 23 | Step cap | **10,000 by default, adjustable**, with a truncation warning | Enough for example inputs, keeps the UI and AI context light | 2026-12-08 |
+| 24 | Webview stack | **React + SVG** | Familiar, easy to style, fine at LeetCode scale | 2026-12-08 |
+
+## 11. Open questions ❓
+
+All the original open questions are answered (decisions #1–#24). New, smaller questions:
+
+1. ❓ **Dry-run table** (§6.4): add a non-AI table view, with one row per step or iteration and one column per variable, like a paper dry run? It fits the "dry run" goal and is cheap to build.
+2. ❓ **Hidden reference consent:** it runs AI-written code on your Mac. One-time consent prompt the first time, or no prompt at all?
+3. ❓ **Find my bug accuracy target** on the buggy eval set before we call AI-2 done (for example 70%? 80%?).
+4. ❓ **Animation speed default:** normal speed, or fast with a slow-motion toggle?
+
+## 12. POC status (2026-12-08)
+
+**Built:** Phase 0 + Phase 1 of §9.1, without AI. Code layout and usage are in `README.md`.
+
+| Piece | Where | Notes |
+|---|---|---|
+| Instrumenter + harness | `src/instrument.ts` | tree-sitter (WASM). Inserts `viz::step` / `viz::Watch` / `viz::Frame` **on the same lines**, so line numbers match the user's code with no mapping. `for` init variables are hoisted so `i` is visible on the loop header. Lambdas get their own frame. |
+| Runtime | `cpp/viz.hpp`, `cpp/shim/bits/stdc++.h` | RAII watchers handle scope automatically, so there's **no scope analysis** in TypeScript. That turned out much simpler than §5 assumed. Serializes primitives, strings, any iterable, pairs, and stack/queue/priority_queue. |
+| Runner | `src/runner.ts` | `clang++ -std=c++17` + **libc++ hardening (debug mode)**: out-of-bounds `[]` gives "vector[] index out of bounds" instead of silent garbage. Step cap, timeout, consecutive identical steps merged. |
+| Webview | `webview/` | React + SVG. Array/string cells, sliding pointer arrows (red when out of bounds), changed-value flash, call stack frames, pin/hide, timeline, play/speed, ✅/❌ vs expected. |
+| Extension | `src/extension.ts` | One command, "LeetCode Visualizer: Open". Settings `leetcodeViz.stepCap` and `leetcodeViz.timeoutMs`. |
+
+**Verified:** `npm run try` passes all 14 samples (Phase 0 and Phase 1 acceptance problems, a lambda/range-for case, plus out-of-bounds, compile-error, infinite-loop and wrong-answer cases). The panel was checked in headless Chrome via `dev/preview.html`, the extension bundle was smoke-tested with a stubbed VS Code API, and the `.vsix` packages cleanly. **Not yet tried inside a real VS Code window.**
+
+**Learned while building**
+- Animations use **CSS transitions on keyed SVG elements** rather than a motion library (§6.2). That was enough for sliding pointers and flashes. Revisit when linked-list relinking needs real path animation.
+- In new Chromium, `scrollIntoView()` returns a Promise. A React effect that implicitly returns it crashes the webview, so effects must use block bodies.
+- web-tree-sitter must be bundled from its CJS build (its ESM build needs `import.meta.url`).
+
+**Known gaps (by design for this POC):** `ListNode`/`TreeNode` inputs (Phase 5/6), maps/sets/2D grids rendered as text only (Phase 2/3), no return-value steps, no AI (AI-0 onward). `switch` bodies with declarations, `goto` and macros are only lightly handled.
+
+**Next step:** try it on real problems, collect what feels wrong, then continue with Phase 2 (hash maps + multiple test cases) and AI-0.
+
+---
+
+## Q&A notes
+
+### Round 1 (2026-12-07)
+- **Language:** C++ only, for now. That makes the tracer the hardest part of the project (see §5).
+- **Goal:** both debugging and understanding, equally.
+- **Input:** pastes code into the tool, so a dedicated panel with a code box and an input box.
+- **Audience:** Harsh + friends. Sharing the repo or a `.vsix` is enough; Marketplace publishing is optional.
+
+### Round 2 (2026-12-07)
+- **Tracer:** instrument + compile.
+- **Machines:** everyone is on macOS with Apple clang, so we target libc++ and ship a `bits/stdc++.h` shim.
+- **Patterns:** instead of picking some, Harsh wants a **step-by-step plan from basic to complex data structures**, which became the roadmap in §9.1.
+- **Test input:** both. Manual paste for the MVP, LeetCode URL fetch later.
+
+### Round 3 (2026-12-08)
+- **AI:** "we'll be running some AI as well, with self hosted keys." That added the AI assistant (§7) and the AI track (§9.2).
+
+### Round 4 (2026-12-08)
+- **Keys:** "self hosted keys" means **each user brings their own key** (not local models, not a shared server).
+- **Provider:** Anthropic (Claude) only.
+- **AI features:** "debugging is more important, more like a dry run so that we can visualize what is happening in the code." That put the narrator and error explanation first.
+- **AI code:** "if AI shows me the correct code then how will I learn". So the **AI never shows solution code**, the divergence finder is dropped, and the AI explains and points but never fixes.
+- **Bug reveal:** tiered, user-chosen (📍 → Why? → Hint).
+- **Narrator:** on demand (buttons), not automatic.
+- **Hidden reference:** OK for computing expected outputs, as long as the code is never shown.
+- **Cost:** per-request cap only.
+- **Detection:** auto + `// @viz` comment overrides. **Animation:** animated from the start. **UI:** React + SVG. **Canvas:** all variables + pin/hide.
+- **C++:** C++17. **Step cap:** 10k, adjustable. **AI client:** official Anthropic SDK.

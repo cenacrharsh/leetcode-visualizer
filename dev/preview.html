@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!--
+  Preview the webview in a normal browser, without VS Code.
+  1. npm run build && node dist/try.js --dump samples/07-binary-search.cpp   (writes dist/preview-data.js)
+  2. open dev/preview.html                       (or dev/preview.html?autorun&step=5)
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>LeetCode Visualizer: preview</title>
+  <link rel="stylesheet" href="../dist/webview.css">
+  <style>
+    /* a few VS Code dark theme variables, so it looks like the real panel */
+    body {
+      --vscode-foreground: #cccccc; --vscode-editor-background: #1e1e1e; --vscode-font-family: -apple-system, sans-serif;
+      --vscode-font-size: 13px; --vscode-editor-font-family: Menlo, monospace; --vscode-editor-font-size: 12px;
+      --vscode-panel-border: #3c3c3c; --vscode-descriptionForeground: #9d9d9d; --vscode-focusBorder: #0078d4;
+      --vscode-button-background: #0078d4; --vscode-button-foreground: #fff; --vscode-input-background: #313131;
+    }
+  </style>
+  <script src="../dist/preview-data.js"></script>
+  <script>
+    const data = window.PREVIEW_DATA;
+    window.acquireVsCodeApi = () => ({
+      getState: () => ({ code: data.code, input: data.input, expected: data.expected }),
+      setState() {},
+      postMessage(m) {
+        if (m.type === 'run') setTimeout(() => window.postMessage({ type: 'runResult', result: data.result }, '*'), 50);
+      },
+    });
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="../dist/webview.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    if (params.has('autorun')) {
+      setTimeout(() => document.querySelector('button.run').click(), 50);
+      const steps = Number(params.get('step') || 0);
+      setTimeout(() => {
+        for (let i = 0; i < steps; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      }, 300);
+    }
+  </script>
+</body>
+</html>

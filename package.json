@@ -1,0 +1,62 @@
+{
+  "name": "leetcode-visualizer",
+  "displayName": "LeetCode Visualizer",
+  "description": "Paste a C++ LeetCode solution and dry-run it visually, step by step.",
+  "version": "0.0.1",
+  "publisher": "local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Debuggers",
+    "Visualization"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "leetcodeViz.open",
+        "title": "LeetCode Visualizer: Open"
+      }
+    ],
+    "configuration": {
+      "title": "LeetCode Visualizer",
+      "properties": {
+        "leetcodeViz.stepCap": {
+          "type": "number",
+          "default": 10000,
+          "minimum": 100,
+          "description": "Maximum number of steps recorded per run. Longer runs are truncated."
+        },
+        "leetcodeViz.timeoutMs": {
+          "type": "number",
+          "default": 5000,
+          "minimum": 500,
+          "description": "Maximum run time of the compiled solution, in milliseconds."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc -p .",
+    "try": "node esbuild.mjs && node dist/try.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tree-sitter-cpp": "^0.23.4",
+    "web-tree-sitter": "^0.27.2"
+  }
+}

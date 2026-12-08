@@ -1,0 +1,193 @@
+// viz.hpp: runtime for instrumented LeetCode solutions.
+// The instrumenter inserts viz::Frame / viz::Watch / viz::step() calls into the user's
+// code. Every step appends one JSON line (current line + call stack + watched variables)
+// to the file named by $VIZ_TRACE. Each line is flushed, so the trace survives a crash.
+#pragma once
+#include <bits/stdc++.h>
+
+namespace viz {
+
+// ---------- JSON serialization ----------
+constexpr size_t kMaxItems = 200;  // per container, keeps traces small
+
+inline void serString(FILE* f, const std::string& s) {
+  fputc('"', f);
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"': fputs("\\\"", f); break;
+      case '\\': fputs("\\\\", f); break;
+      case '\n': fputs("\\n", f); break;
+      case '\t': fputs("\\t", f); break;
+      case '\r': fputs("\\r", f); break;
+      default:
+        if (c < 0x20) fprintf(f, "\\u%04x", c);
+        else fputc(c, f);
+    }
+  }
+  fputc('"', f);
+}
+
+template <class T, class = void> struct IsIterable : std::false_type {};
+template <class T>
+struct IsIterable<T, std::void_t<decltype(std::begin(std::declval<const T&>())),
+                                 decltype(std::end(std::declval<const T&>()))>> : std::true_type {};
+
+template <class T, class = void> struct IsAdaptor : std::false_type {};  // stack / queue / priority_queue
+template <class T>
+struct IsAdaptor<T, std::void_t<typename T::container_type>> : std::true_type {};
+
+template <class A> struct AdaptorPeek : A {  // reads the protected underlying container
+  static const typename A::container_type& get(const A& a) { return a.*(&AdaptorPeek::c); }
+};
+
+template <class T> struct IsPair : std::false_type {};
+template <class A, class B> struct IsPair<std::pair<A, B>> : std::true_type {};
+
+template <class T> void ser(FILE* f, const T& v);
+
+template <class It> void serRange(FILE* f, It b, It e) {
+  fputc('[', f);
+  size_t n = 0;
+  for (; b != e; ++b, ++n) {
+    if (n == kMaxItems) { fputs(",\"…\"", f); break; }
+    if (n) fputc(',', f);
+    ser(f, *b);
+  }
+  fputc(']', f);
+}
+
+template <class T> void ser(FILE* f, const T& v) {
+  using D = std::decay_t<T>;
+  if constexpr (std::is_same_v<D, bool>) {
+    fputs(v ? "true" : "false", f);
+  } else if constexpr (std::is_same_v<D, char>) {
+    serString(f, std::string(1, v));
+  } else if constexpr (std::is_integral_v<D>) {
+    if constexpr (std::is_signed_v<D>) fprintf(f, "%lld", (long long)v);
+    else fprintf(f, "%llu", (unsigned long long)v);
+  } else if constexpr (std::is_floating_point_v<D>) {
+    if (std::isfinite((double)v)) fprintf(f, "%.10g", (double)v);
+    else serString(f, std::isnan((double)v) ? "NaN" : (v > 0 ? "inf" : "-inf"));
+  } else if constexpr (std::is_same_v<D, std::string>) {
+    serString(f, v);
+  } else if constexpr (std::is_array_v<T>) {  // before the pointer checks: arrays decay to pointers
+    serRange(f, std::begin(v), std::end(v));
+  } else if constexpr (std::is_same_v<D, const char*> || std::is_same_v<D, char*>) {
+    if (v) serString(f, v); else fputs("null", f);
+  } else if constexpr (std::is_pointer_v<D>) {
+    if (v) fprintf(f, "\"%p\"", (const void*)v); else fputs("null", f);
+  } else if constexpr (std::is_same_v<D, std::vector<bool>>) {
+    fputc('[', f);
+    for (size_t i = 0; i < v.size() && i < kMaxItems; ++i) fputs(i ? (v[i] ? ",true" : ",false") : (v[i] ? "true" : "false"), f);
+    fputc(']', f);
+  } else if constexpr (IsPair<D>::value) {
+    fputc('[', f); ser(f, v.first); fputc(',', f); ser(f, v.second); fputc(']', f);
+  } else if constexpr (IsAdaptor<D>::value) {
+    const auto& c = AdaptorPeek<D>::get(v);
+    serRange(f, c.begin(), c.end());
+  } else if constexpr (IsIterable<D>::value) {
+    serRange(f, std::begin(v), std::end(v));
+  } else {
+    fputs("\"‹unprintable›\"", f);
+  }
+}
+
+// ---------- call stack + watched variables ----------
+struct Var {
+  const char* name;
+  const char* type;
+  const void* ptr;
+  void (*print)(FILE*, const void*);
+};
+struct FrameRec {
+  const char* fn;
+  std::vector<Var> vars;
+};
+
+inline std::vector<FrameRec>& frames() { static std::vector<FrameRec> f; return f; }
+inline FILE*& out() { static FILE* f = nullptr; return f; }
+inline long& stepCount() { static long n = 0; return n; }
+inline long& stepCap() { static long n = 10000; return n; }
+
+template <class T> void printVar(FILE* f, const void* p) { ser(f, *static_cast<const T*>(p)); }
+
+struct Frame {
+  explicit Frame(const char* fn) { frames().push_back({fn, {}}); }
+  ~Frame() { frames().pop_back(); }
+};
+
+struct Watch {
+  bool active;
+  template <class T> Watch(const char* name, const char* type, const T& v) : active(!frames().empty()) {
+    if (active) frames().back().vars.push_back({name, type, &v, &printVar<T>});
+  }
+  ~Watch() {
+    if (active && !frames().empty() && !frames().back().vars.empty()) frames().back().vars.pop_back();
+  }
+};
+
+inline void step(int line) {
+  FILE* f = out();
+  if (!f) return;
+  if (++stepCount() > stepCap()) {
+    fputs("{\"truncated\":true}\n", f);
+    fflush(f);
+    std::_Exit(0);
+  }
+  fprintf(f, "{\"line\":%d,\"stack\":[", line);
+  const auto& fs = frames();
+  for (size_t i = 0; i < fs.size(); ++i) {
+    if (i) fputc(',', f);
+    fputs("{\"fn\":", f); serString(f, fs[i].fn); fputs(",\"vars\":[", f);
+    for (size_t j = 0; j < fs[i].vars.size(); ++j) {
+      const Var& v = fs[i].vars[j];
+      if (j) fputc(',', f);
+      fputs("{\"n\":", f); serString(f, v.name);
+      fputs(",\"t\":", f); serString(f, v.type);
+      fputs(",\"v\":", f); v.print(f, v.ptr);
+      fputc('}', f);
+    }
+    fputs("]}", f);
+  }
+  fputs("]}\n", f);
+  fflush(f);
+}
+
+// ---------- harness hooks ----------
+inline void begin() {
+  const char* path = std::getenv("VIZ_TRACE");
+  if (path) out() = std::fopen(path, "w");
+  if (const char* cap = std::getenv("VIZ_STEP_CAP")) stepCap() = std::atol(cap);
+}
+
+template <class T> void result(const T& v) {
+  FILE* f = out();
+  if (!f) return;
+  fputs("{\"result\":", f); ser(f, v); fputs("}\n", f);
+  fflush(f);
+}
+
+}  // namespace viz
+
+// LeetCode's predefined types, unless the pasted code defines them itself.
+#ifndef VIZ_USER_LISTNODE
+struct ListNode {
+  int val;
+  ListNode* next;
+  ListNode() : val(0), next(nullptr) {}
+  ListNode(int x) : val(x), next(nullptr) {}
+  ListNode(int x, ListNode* next) : val(x), next(next) {}
+};
+#endif
+#ifndef VIZ_USER_TREENODE
+struct TreeNode {
+  int val;
+  TreeNode* left;
+  TreeNode* right;
+  TreeNode() : val(0), left(nullptr), right(nullptr) {}
+  TreeNode(int x) : val(x), left(nullptr), right(nullptr) {}
+  TreeNode(int x, TreeNode* left, TreeNode* right) : val(x), left(left), right(right) {}
+};
+#endif
+
+using namespace std;
