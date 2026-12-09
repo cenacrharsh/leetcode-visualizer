@@ -194,6 +194,7 @@ struct Var {
 };
 struct FrameRec {
   const char* fn;
+  long id;  // unique per call, so the UI can build the recursion tree
   std::vector<Var> vars;
 };
 
@@ -201,11 +202,12 @@ inline std::vector<FrameRec>& frames() { static std::vector<FrameRec> f; return 
 inline FILE*& out() { static FILE* f = nullptr; return f; }
 inline long& stepCount() { static long n = 0; return n; }
 inline long& stepCap() { static long n = 10000; return n; }
+inline long& callCount() { static long n = 0; return n; }
 
 template <class T> void printVar(FILE* f, const void* p) { ser(f, *static_cast<const T*>(p)); }
 
 struct Frame {
-  explicit Frame(const char* fn) { frames().push_back({fn, {}}); }
+  explicit Frame(const char* fn) { frames().push_back({fn, ++callCount(), {}}); }
   ~Frame() { frames().pop_back(); }
 };
 
@@ -219,7 +221,9 @@ struct Watch {
   }
 };
 
-inline void step(int line) {
+/** One step: the line, the call stack with every watched variable, and the reachable nodes.
+    `ret` (if given) writes the value the innermost call is returning at this step. */
+inline void stepWith(int line, const std::function<void(FILE*)>& ret) {
   FILE* f = out();
   if (!f) return;
   if (++stepCount() > stepCap()) {
@@ -227,11 +231,18 @@ inline void step(int line) {
     fflush(f);
     std::_Exit(0);
   }
-  fprintf(f, "{\"line\":%d,\"stack\":[", line);
+  fprintf(f, "{\"line\":%d,", line);
+  if (ret) {
+    fputs("\"ret\":", f);
+    budget() = kVarBudget;
+    ret(f);
+    fputc(',', f);
+  }
+  fputs("\"stack\":[", f);
   const auto& fs = frames();
   for (size_t i = 0; i < fs.size(); ++i) {
     if (i) fputc(',', f);
-    fputs("{\"fn\":", f); serString(f, fs[i].fn); fputs(",\"vars\":[", f);
+    fputs("{\"fn\":", f); serString(f, fs[i].fn); fprintf(f, ",\"id\":%ld,\"vars\":[", fs[i].id);
     for (size_t j = 0; j < fs[i].vars.size(); ++j) {
       const Var& v = fs[i].vars[j];
       if (j) fputc(',', f);
@@ -264,6 +275,14 @@ inline void step(int line) {
   }
   fputs("}\n", f);
   fflush(f);
+}
+
+inline void step(int line) { stepWith(line, nullptr); }
+
+/** `return expr;` becomes `return viz::ret(line, (expr));`: records the value, then returns it unchanged. */
+template <class T> T&& ret(int line, T&& v) {
+  stepWith(line, [&](FILE* f) { ser(f, v); });
+  return std::forward<T>(v);
 }
 
 // ---------- harness hooks ----------

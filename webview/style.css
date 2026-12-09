@@ -151,6 +151,21 @@ svg.tree .null-slot text { fill: var(--muted); }
 svg.tree .tree-label text { fill: var(--accent); font-weight: 700; font-size: 11px; text-anchor: start; }
 svg.tree .tree-label.is-null text { fill: var(--muted); }
 
+/* recursion tree: solid theme colours (faint opacity vanished on some dark themes) */
+.rtree-scroll { max-height: 360px; overflow: auto; }
+svg.rtree .redge { stroke: var(--muted); stroke-width: 1.5; }
+svg.rtree .redge.on-path { stroke: var(--accent); stroke-width: 2.5; }
+svg.rtree .rnode rect { fill: var(--cell-bg); stroke: var(--muted); stroke-width: 1.2; }
+svg.rtree .rnode text { font-size: 12px; fill: var(--vscode-foreground); }
+svg.rtree .rnode.done text { fill: var(--muted); }
+svg.rtree .rnode.pruned rect { stroke-dasharray: 4 3; }
+svg.rtree .rnode.on-path rect { stroke: var(--accent); stroke-width: 2; }
+svg.rtree .rnode.current rect { stroke: var(--accent); stroke-width: 3; fill: var(--member); }
+svg.rtree .rnode.current text { font-weight: 700; }
+svg.rtree .rnode.added rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
+svg.rtree .rnode .ret { fill: var(--ok); font-size: 11px; font-weight: 700; }
+.ret-badge { color: var(--ok); font-weight: 700; }
+
 /* monotonic stack: array indexes currently on the stack, and the ones just popped */
 svg.viz .cell.member rect { fill: var(--member); }
 svg.viz .cell.evicted rect { stroke: var(--error); stroke-width: 2; stroke-dasharray: 4 3; }

@@ -36,10 +36,13 @@
   <script>
     const params = new URLSearchParams(location.search);
     // ?speed=off: no animations, so headless screenshots show each step's final state
+    // (after React's first render, which is asynchronous)
     if (params.get('speed')) {
-      const select = document.querySelector('select');
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, params.get('speed'));
-      select.dispatchEvent(new Event('change', { bubbles: true }));
+      setTimeout(() => {
+        const select = document.querySelector('select');
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, params.get('speed'));
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }, 20);
     }
     if (params.has('autorun')) {
       setTimeout(() => document.querySelector('button.run').click(), 50);

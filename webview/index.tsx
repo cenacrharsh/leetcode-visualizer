@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
-import { cls, clamp, firstVisits, hasListNodes, hasTreeNodes, HeapContext, layoutLists, ListView, pointerVars, TreeView, ValueView } from './renderers';
+import { buildCallTree, cls, clamp, firstVisits, frameSummary, hasListNodes, hasTreeNodes, HeapContext, layoutLists, ListView, pointerVars, RecursionTreeView, TreeView, ValueView } from './renderers';
 import './style.css';
 
 interface Saved {
@@ -18,31 +18,28 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
-// Phase 6: a binary tree. Swapped subtrees slide to their new side, with the recursion path, current node and call stack.
-const DEFAULT_CODE = `/**
- * Definition for a binary tree node.
- * struct TreeNode {
- *     int val;
- *     TreeNode *left;
- *     TreeNode *right;
- *     TreeNode() : val(0), left(nullptr), right(nullptr) {}
- *     TreeNode(int x) : val(x), left(nullptr), right(nullptr) {}
- *     TreeNode(int x, TreeNode *left, TreeNode *right) : val(x), left(left), right(right) {}
- * };
- */
-class Solution {
+// Phase 7: backtracking. A recursion tree with each call's start/path, the path growing and shrinking, results piling up.
+const DEFAULT_CODE = `class Solution {
 public:
-    TreeNode* invertTree(TreeNode* root) {
-        if (!root) return nullptr;
-        swap(root->left, root->right);
-        invertTree(root->left);
-        invertTree(root->right);
-        return root;
+    vector<vector<int>> subsets(vector<int>& nums) {
+        vector<vector<int>> result;
+        vector<int> path;
+        backtrack(nums, 0, path, result);
+        return result;
+    }
+
+    void backtrack(vector<int>& nums, int start, vector<int>& path, vector<vector<int>>& result) {
+        result.push_back(path);
+        for (int i = start; i < nums.size(); i++) {
+            path.push_back(nums[i]);
+            backtrack(nums, i + 1, path, result);
+            path.pop_back();
+        }
     }
 };
 `;
-const DEFAULT_INPUT = 'root = [4,2,7,1,3,6,9]\nroot = [2,1,3]\nroot = []';
-const DEFAULT_EXPECTED = '[4,7,2,9,6,3,1]\n[2,3,1]\n[]';
+const DEFAULT_INPUT = 'nums = [1,2,3]\nnums = [0]';
+const DEFAULT_EXPECTED = '[[],[1],[1,2],[1,2,3],[1,3],[2],[2,3],[3]]\n[[],[0]]';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
@@ -315,6 +312,7 @@ interface CanvasProps {
 function Canvas(p: CanvasProps) {
   const layout = useMemo(() => layoutLists(p.steps), [p.steps]);
   const visits = useMemo(() => firstVisits(p.steps), [p.steps]);
+  const calls = useMemo(() => buildCallTree(p.steps, p.hints), [p.steps, p.hints]);
   const [expanded, setExpanded] = useState<number[]>([]); // outer frames the user opened
   if (!p.step) return <div className="empty muted">{p.hasRun ? 'No steps were recorded.' : 'Paste a solution and input, then press ▶ Run & Record.'}</div>;
   const step = p.step;
@@ -334,6 +332,12 @@ function Canvas(p: CanvasProps) {
                 {f.fn}({frameSummary(f, step.heap)})
               </button>
             ))}
+          </div>
+        )}
+        {calls.recursive && (
+          <div className="frame active heap-section">
+            <div className="frame-title mono">recursion tree</div>
+            <RecursionTreeView tree={calls} step={step} stepKey={p.stepKey} />
           </div>
         )}
         {showTree && (
@@ -375,41 +379,20 @@ function Canvas(p: CanvasProps) {
   );
 }
 
-/** `root→3, lo=-inf` style summary of a call's first few variables (usually its parameters). */
-function frameSummary(f: TraceFrame, heap: TraceStep['heap']): string {
-  const seen = new Set<string>();
-  const parts: string[] = [];
-  for (const v of f.vars) {
-    if (seen.has(v.n) || v.t.endsWith('· member')) continue;
-    seen.add(v.n);
-    const x = v.v;
-    const node = typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$ptr === 'string' ? heap?.[x.$ptr as string] : undefined;
-    const text = node
-      ? `→${JSON.stringify(node.val)}`
-      : Array.isArray(x)
-        ? `[${x.length}]`
-        : typeof x === 'object' && x !== null
-          ? '{…}'
-          : typeof x === 'string'
-            ? JSON.stringify(x.length > 8 ? x.slice(0, 7) + '…' : x)
-            : String(x);
-    parts.push(node ? `${v.n}${text}` : `${v.n}=${text}`);
-    if (parts.length === 3) break;
-  }
-  return parts.join(', ');
-}
-
 function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame; active: boolean }) {
   // Inner scopes can shadow names: the latest declaration wins.
   const latest = new Map<string, TraceVar>();
   p.frame.vars.forEach((v) => latest.set(v.n, v));
   const vars = [...latest.values()]
-    .filter((v) => !p.hidden.includes(v.n))
+    .filter((v) => !p.hidden.includes(v.n) && !(v.t === 'auto&&' && v.v === '‹unprintable›')) // a generic lambda's `self`
     .sort((a, b) => rank(p.pinned, a.n) - rank(p.pinned, b.n));
   const prevVars = new Map(p.prevFrame?.vars.map((v) => [v.n, v]));
   return (
     <div className={cls('frame', p.active && 'active')}>
-      <div className="frame-title mono">{p.frame.fn}()</div>
+      <div className="frame-title mono">
+        {p.frame.fn}()
+        {p.active && p.step && 'ret' in p.step && <span className="ret-badge"> ↩ returns {JSON.stringify(p.step.ret)}</span>}
+      </div>
       {vars.length === 0 && <div className="muted small">no variables yet</div>}
       {vars.map((v) => (
         <div key={v.n} className="var">

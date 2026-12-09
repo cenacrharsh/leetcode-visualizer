@@ -53,12 +53,16 @@ Inside the solution, everything is recorded. These get a visual view:
 
 **Call stack:** with recursion, a breadcrumb at the top lists the active calls with their arguments (`maxDepth(root→20)`). Only the innermost call's variables are open; click a call to open it.
 
+**Recursion tree:** when a function calls itself, a tree of every call so far appears. Each node shows its arguments (recursive calls show only what changed, like `(start=2, path=[1,2])`), and **its return value appears when it returns** (`↩ 3`). The current call path is highlighted, finished calls are greyed, and calls that returned immediately (base cases, pruned branches) are dashed. Helper calls that aren't recursive are left out. The active call also shows `↩ returns …` on the step where it returns.
+
+**Backtracking:** a `vector`/`string` pushed and popped inside a recursive function is drawn as a horizontal **path** that grows and shrinks (`// @viz path(x)` to force it). A `vector<string>` board (N-Queens) is drawn as a character grid with `board[r][c]` cursors.
+
 An index outside the array (like `i == n` when a loop ends) is drawn grey and dashed. It turns red only on the step where the run crashed.
 
 **Overrides:** if the guesses are wrong, add a comment anywhere in the code:
 - `// @viz pointers(nums: l, r)`: these variables are the arrows on `nums`
 - `// @viz window(nums: a, b)`: shade `nums[a..b]`
-- `// @viz stack(x)` / `// @viz queue(x)` / `// @viz array(x)`: how to draw a vector or string `x`
+- `// @viz stack(x)` / `// @viz queue(x)` / `// @viz path(x)` / `// @viz array(x)`: how to draw a vector or string `x`
 
 **Settings:** `leetcodeViz.stepCap` (default 10000) and `leetcodeViz.timeoutMs` (default 5000).
 

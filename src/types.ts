@@ -10,6 +10,7 @@ export interface TraceVar {
 
 export interface TraceFrame {
   fn: string;
+  id?: number; // unique per call (builds the recursion tree)
   vars: TraceVar[];
 }
 
@@ -31,6 +32,7 @@ export interface TraceStep {
   line: number; // 1-based line in the user's pasted code
   stack: TraceFrame[]; // outermost first
   heap?: Record<string, HeapNode>; // nodes reachable from the variables, by address
+  ret?: Json; // present when the innermost call returns this value at this step
 }
 
 export interface RunError {
@@ -55,7 +57,7 @@ export interface VizHints {
   pointers: Record<string, string[]>; // array -> index variables drawn as arrows on it
   cursors: Record<string, [string, string][]>; // 2D grid -> (row var, col var) pairs drawn as cell cursors
   windows: Record<string, [string, string]>; // array -> window bounds from `// @viz window(arr: a, b)`
-  kinds: Record<string, 'stack' | 'queue' | 'array'>; // plain vectors/strings to draw as a stack or queue (or force array)
+  kinds: Record<string, 'stack' | 'queue' | 'path' | 'array'>; // plain vectors/strings to draw as a stack, queue or backtracking path (or force array)
   stores: Record<string, string[]>; // container -> arrays its elements are indexes into (`temps[st.top()]`)
 }
 

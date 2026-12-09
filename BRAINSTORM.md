@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–6 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08).
+> Status: **Phases 0–7 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), and [§19](#19-phase-7-status-2026-12-08) for Phase 7.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -518,9 +518,13 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G21 | Tree layout uses in-order spacing (wide trees get wide), not Reingold–Tilford | P6 | 🔴 open (fine at LeetCode sizes) |
 | G22 | "Visited" tree nodes = those the innermost call pointed at, so iterative traversals with an explicit stack show only what their pointer variables touched | P6 | 🔴 open |
 | G23 | A tree built bottom-up (Build Tree from Preorder/Inorder) shows as separate small trees until linked | P6 | 🔴 open |
-| G24 | No step shows a function's **return value** | POC | 🟡 Phase 7 (recursion tree with return values) |
 | G25 | Uninitialized non-pointer locals show garbage values (reading them is UB anyway) | POC | 🔴 open: could mark "uninitialized" until first assignment |
 | G26 | Open questions in §11 (dry-run table, hidden-reference consent, Find-my-bug accuracy target, default animation speed) | Plan | 🔴 open: decide when AI / debugging aids start |
+| G27 | `return x;` is wrapped as `return viz::ret(L, (x));`, which returns a reference to `x`, so the function's return copies instead of moving. A move-only local (`unique_ptr`) would fail to compile | P7 | 🔴 open (rare in LeetCode): skip wrapping when the return type isn't copyable, or wrap with a move |
+| G28 | Recursion tree layout is fixed per test case and grows wide for big trees. Above 400 calls only the current path and its direct calls are shown | P7 | 🔴 open: collapse finished subtrees, zoom |
+| G29 | Recursion tree labels hide arguments passed by non-const reference (shared state) unless they are a detected path; a reference param that really is the per-call state is hidden | P7 | 🔴 open: `// @viz` override for tree labels |
+| G30 | Memoized recursion (top-down DP) shows cache hits as normal leaves; no "memo hit" mark | P7 | 🟡 Phase 8 (memo view) |
+| G31 | `scrollIntoView` on the current recursion-tree node can also scroll the outer canvas while stepping | P7 | 🔴 open: scroll only the tree's own container |
 
 ### Resolved
 | # | Gap | From | Fixed in |
@@ -533,6 +537,24 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | R6 | Panel's starter example stayed on an old phase, so a new phase looked unloaded | P3 | ✅ starter example updated every phase (checklist item 3) |
 | R7 | Binary search showed only `mid` (not `lo`/`hi`) | P1 | ✅ P3 (pointers linked via `arr.size()` + window pairs) |
 | R8 | A pointer to a deleted node could crash the visualizer | P5 | ✅ P5 (no-op `delete` + readable-pointer check) |
+| R9 | No step showed a function's return value (was G24) | POC | ✅ P7 (`viz::ret` return steps, `↩ returns` badge, return values in the recursion tree) |
+| R10 | Recursion tree hard to read in Harsh's theme: labels cut off (one fixed box width capped at 190px, char width guessed as 7.8px) and edges/borders at 30–55% opacity nearly invisible on dark-blue themes | P7 (Harsh's test) | ✅ P7: each box sized to its full label, text measured with the real editor font (canvas `measureText`, used for all cell sizing), subtree-width layout so boxes never overlap, solid theme colours instead of low opacity |
+
+## 19. Phase 7 status (2026-12-08)
+
+**Built:** recursion trees, return values, and backtracking paths.
+
+- **Runtime:** every call gets a unique id (written in each step's stack), and `return expr;` is instrumented as `return viz::ret(L, (expr));`, which writes a step with `"ret": value`. Braced returns (`return {a, b};`) only get the step before them.
+- **Recursion tree** (shown when a function appears inside itself on the stack): built from the call ids over the whole test case, so positions are fixed. Leaves are ordered left to right with parents centred. Nodes show arguments at entry. Recursive calls show **only the arguments that changed** from their parent (`(start=2, path=[1,2])`), and arguments passed by reference that are shared state (`nums`, `result`) are hidden. A call with no arguments (a lambda recursing through captures) shows the backtracking path instead. **Return values appear under a call once it returns.** The current path is highlighted, finished calls are greyed, immediate returns (base cases / pruned branches) are dashed, and the current node scrolls into view. **Non-recursive helper calls** (N-Queens' `safe`) are left out. Above 400 calls, only the current path and its direct calls are shown.
+- **Return badge:** the active frame shows `↩ returns X` on its return step.
+- **Backtracking path:** a stack-like vector/string pushed and popped inside a recursive function (or a generic lambda recursing through `self`) is kind `path`, drawn as a horizontal lane that grows and shrinks. Override: `// @viz path(x)`.
+- **Boards:** a `vector<string>` with equal-length rows is drawn as a character grid, so N-Queens' `board[row][col]` gets a cursor.
+- **Call summaries:** short arrays in full (`path=[1,2]`), long ones as a length (`board=[4]`). A generic lambda's `self` is hidden.
+- **Dev fix:** `dev/preview.html?speed=off` now waits for React's first render.
+- **Acceptance:** naive Fibonacci, Subsets, Permutations (generic lambda + `self`), Combination Sum, N-Queens. All 47 samples pass, and the panel was checked in headless Chrome.
+- **Starter example:** Subsets.
+- **Backlog:** G24 resolved (now R9); new gaps G27–G31 added to §18.
+- **After Harsh's test:** the recursion tree was hard to read in his theme (cut-off labels, faint edges). Fixed as R10: per-box widths, real font measurement, subtree layout, solid colours. Checked in a dark-blue theme with Courier New.
 ---
 
 ## Q&A notes

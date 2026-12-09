@@ -24,7 +24,17 @@ const useCellFormat = () => {
   const heap = useContext(HeapContext);
   return (x: Json) => fmtCell(x, heap);
 };
-const textWidth = (s: string) => s.length * 7.8 + 16; // monospace 13px, plus padding
+/** Width of `s` in the editor font the SVG text uses (fonts differ per theme/user, so measure instead of guessing). */
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+let editorFont: string | undefined;
+function measure(s: string, px: number): number {
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return s.length * px * 0.62;
+  editorFont ??= getComputedStyle(document.body).getPropertyValue('--vscode-editor-font-family').trim() || 'monospace';
+  measureCtx.font = `${px}px ${editorFont}`;
+  return measureCtx.measureText(s).width;
+}
+const textWidth = (s: string) => measure(s, 13) + 16; // cell text is 13px, plus padding
 const shorten = (s: string, max = 40) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
 
 // ---------------------------------------------------------------------------
@@ -45,10 +55,13 @@ const isObj = (v: Json | undefined): v is { [k: string]: Json } => typeof v === 
 const isMap = (v: Json | undefined): v is MapJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$map);
 const isSet = (v: Json | undefined): v is SetJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$set);
 const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object' || isPtr(x));
+/** vector<string> board (N-Queens, Word Search): 2+ strings of the same length 2+, drawn as a character grid. */
+const isStringGrid = (v: Json | undefined): v is string[] =>
+  Array.isArray(v) && v.length >= 2 && v.every((r) => typeof r === 'string' && r.length >= 2 && r.length === (v[0] as string).length);
 /** vector<vector<T>> of simple values (rows may differ in length). */
 const isGrid = (v: Json | undefined): v is Cell[][] => Array.isArray(v) && v.length > 0 && v.every((row) => isCells(row) && Array.isArray(row));
 
-type SeqKind = 'stack' | 'queue' | 'deque';
+type SeqKind = 'stack' | 'queue' | 'deque' | 'path';
 
 /** Stacks, queues and deques: tagged containers, or plain vectors/strings the hints say are used as one. */
 function seqOf(v: TraceVar | undefined, hints: VizHints): { kind: SeqKind; items: Json[] } | undefined {
@@ -60,7 +73,7 @@ function seqOf(v: TraceVar | undefined, hints: VizHints): { kind: SeqKind; items
     return undefined;
   }
   const kind = hints.kinds[v.n];
-  if (kind !== 'stack' && kind !== 'queue') return undefined;
+  if (kind !== 'stack' && kind !== 'queue' && kind !== 'path') return undefined;
   if (Array.isArray(v.v)) return { kind, items: v.v };
   if (typeof v.v === 'string') return { kind, items: [...v.v] };
   return undefined;
@@ -107,6 +120,11 @@ export function ValueView(p: {
   }
   if (isSet(v.v)) {
     return <SetView value={v.v} prev={isSet(prev?.v) ? prev.v : undefined} stepKey={p.stepKey} />;
+  }
+  if (isStringGrid(v.v)) {
+    const rows = v.v.map((r) => [...r]);
+    const before = isStringGrid(prev?.v) ? prev.v.map((r) => [...r]) : undefined;
+    return <GridView rows={rows} prev={before} cursors={cursorPositions(v.n, p.frame, p.hints)} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   if (isGrid(v.v)) {
     return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} stepKey={p.stepKey} crashed={p.crashed} />;
@@ -465,7 +483,7 @@ function align(kind: SeqKind, prev: Json[] | undefined, cur: Json[]): { a: numbe
     return L;
   };
   let best = { a: 0, f: 0, L: run(0, 0) };
-  if (kind === 'stack' || P.length * C.length > 4000) return best;
+  if (kind === 'stack' || kind === 'path' || P.length * C.length > 4000) return best;
   for (let a = 0; a <= P.length; a++) {
     for (let f = 0; f <= (kind === 'queue' ? 0 : C.length); f++) {
       const L = run(a, f);
@@ -547,7 +565,7 @@ function LaneView(p: SeqProps & { kind: SeqKind }) {
   const fmtCell = useCellFormat();
   const { a, f, L } = align(p.kind, p.prev, p.items);
   const removed = (p.prev ?? []).map((x, i) => ({ x, i })).filter(({ i }) => i < a || i >= a + L);
-  if (p.items.length === 0 && removed.length === 0) return <span className="scalar mono muted">empty {p.kind}</span>;
+  if (p.items.length === 0 && removed.length === 0) return <span className="scalar mono muted">{p.kind === 'path' ? '[ ] empty path' : `empty ${p.kind}`}</span>;
   const pos = (prevIndex: number) => prevIndex - a + f; // where a removed element was, in current positions
   const minPos = Math.min(0, ...removed.map((r) => pos(r.i)));
   const maxPos = Math.max(p.items.length - 1, ...removed.map((r) => pos(r.i)));
@@ -575,7 +593,7 @@ function LaneView(p: SeqProps & { kind: SeqKind }) {
             );
           })}
         </g>
-        {p.items.length > 0 && (
+        {p.items.length > 0 && p.kind !== 'path' && (
           <>
             <text className="idx" x={w / 2} y={SH + 10}>front</text>
             {p.items.length > 1 && <text className="idx" x={(p.items.length - 1) * w + w / 2} y={SH + 10}>back</text>}
@@ -901,5 +919,231 @@ export function TreeView(p: {
         );
       })}
     </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Recursion tree: every call of the run, built from call ids; positions fixed for the whole case
+// ---------------------------------------------------------------------------
+
+/** Short text for a variable's value in call summaries: `→3` for a node, `[1,2]` for a short array, `[12]` (length) for a long one. */
+function argText(x: Json, heap: TraceStep['heap']): string {
+  const node = isPtr(x) ? heap?.[x.$ptr] : undefined;
+  if (node) return `→${fmtCell(node.val)}`;
+  if (Array.isArray(x)) {
+    const full = JSON.stringify(x);
+    return x.length <= 6 && full.length <= 24 && x.every((e) => e === null || typeof e !== 'object') ? full : `[${x.length}]`;
+  }
+  if (typeof x === 'object' && x !== null) return Array.isArray(x.$stack ?? x.$queue) ? JSON.stringify(x.$stack ?? x.$queue) : '{…}';
+  if (typeof x === 'string') return JSON.stringify(x.length > 8 ? x.slice(0, 7) + '…' : x);
+  return String(x);
+}
+
+const isSelfOrMember = (v: TraceVar) => v.t.endsWith('· member') || /function<|auto&&/.test(v.t);
+
+/** `root→3, lo=-inf` style summary of a call's first few variables (usually its parameters). */
+export function frameSummary(f: TraceFrame, heap: TraceStep['heap']): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const v of f.vars) {
+    if (seen.has(v.n) || isSelfOrMember(v)) continue;
+    seen.add(v.n);
+    const text = argText(v.v, heap);
+    parts.push(text.startsWith('→') ? `${v.n}${text}` : `${v.n}=${text}`);
+    if (parts.length === 3) break;
+  }
+  return parts.join(', ');
+}
+
+/**
+ * A call's arguments for the recursion tree: its variables at entry, minus shared state passed by reference
+ * (`vector<int>& nums`, `result`), except backtracking paths, which are the interesting part.
+ */
+function callArgs(f: TraceFrame, heap: TraceStep['heap'], hints: VizHints): { name: string; text: string }[] {
+  const out: { name: string; text: string }[] = [];
+  for (const v of f.vars) {
+    if (out.some((a) => a.name === v.n) || isSelfOrMember(v)) continue;
+    const shared = v.t.includes('&') && typeof v.v === 'object' && v.v !== null && !isPtr(v.v) && hints.kinds[v.n] !== 'path';
+    if (!shared) out.push({ name: v.n, text: argText(v.v, heap) });
+  }
+  return out;
+}
+
+interface CallNode {
+  id: number;
+  fn: string;
+  parent?: number;
+  children: number[];
+  first: number; // first step the call is on the stack
+  last: number; // last step it is on the stack
+  args: { name: string; text: string }[];
+  ret?: Json;
+  returned: boolean; // recorded a return value
+}
+
+export interface CallTree {
+  nodes: Map<number, CallNode>;
+  roots: number[];
+  recursive: boolean; // some function appears inside itself on the stack
+  label: Map<number, string>;
+  width: Map<number, number>; // box width, fits the whole label
+  center: Map<number, number>; // layout: x of each box's centre (subtrees never overlap)
+  depth: Map<number, number>;
+  totalWidth: number;
+}
+
+const RT_FONT = 12; // recursion tree text size
+const RT_GAP = 14; // horizontal gap between sibling subtrees
+const RT_MAXLABEL = 48; // characters; longer labels are shortened (full text in the tooltip)
+
+export function buildCallTree(steps: TraceStep[], hints: VizHints): CallTree {
+  const nodes = new Map<number, CallNode>();
+  const roots: number[] = [];
+  let recursive = false;
+  steps.forEach((step, i) => {
+    step.stack.forEach((f, j) => {
+      if (f.id === undefined) return;
+      let n = nodes.get(f.id);
+      if (!n) {
+        const parent = step.stack[j - 1]?.id;
+        let args = callArgs(f, step.heap, hints);
+        if (args.length === 0) {
+          // e.g. a lambda recursing through captured state: show the backtracking path(s) instead
+          args = step.stack.flatMap((g) => g.vars.filter((v) => hints.kinds[v.n] === 'path')).map((v) => ({ name: v.n, text: argText(v.v, step.heap) }));
+        }
+        n = { id: f.id, fn: f.fn, parent, children: [], first: i, last: i, args, returned: false };
+        nodes.set(f.id, n);
+        if (parent !== undefined && nodes.has(parent)) nodes.get(parent)!.children.push(f.id);
+        else roots.push(f.id);
+        if (step.stack.slice(0, j).some((g) => g.fn === f.fn)) recursive = true;
+      }
+      n.last = i;
+    });
+    const inner = step.stack.at(-1)?.id;
+    if ('ret' in step && inner !== undefined && nodes.has(inner)) {
+      nodes.get(inner)!.ret = step.ret;
+      nodes.get(inner)!.returned = true;
+    }
+  });
+  // Keep the recursive functions and the calls above them; drop helper calls (N-Queens' `safe(...)`),
+  // which would make the tree wide without showing anything about the recursion.
+  const recursiveFns = new Set<string>();
+  for (const step of steps) step.stack.forEach((f, j) => step.stack.slice(0, j).some((g) => g.fn === f.fn) && recursiveFns.add(f.fn));
+  const keep = new Map<number, boolean>();
+  const kept = (id: number): boolean => {
+    if (!keep.has(id)) {
+      const n = nodes.get(id)!;
+      keep.set(id, recursiveFns.has(n.fn) || n.children.map(kept).some(Boolean));
+    }
+    return keep.get(id)!;
+  };
+  for (const id of [...nodes.keys()]) if (!kept(id)) nodes.delete(id);
+  for (const n of nodes.values()) n.children = n.children.filter((c) => nodes.has(c));
+  roots.splice(0, roots.length, ...roots.filter((r) => nodes.has(r)));
+
+  // Labels: recursive calls show only the arguments that differ from their parent call's (`start=2`, `path=[1,2]`).
+  const label = new Map<number, string>();
+  const width = new Map<number, number>();
+  for (const n of nodes.values()) {
+    const parent = n.parent !== undefined ? nodes.get(n.parent) : undefined;
+    const all = n.args.map((a) => `${a.name}=${a.text}`);
+    let text: string;
+    if (!parent || parent.fn !== n.fn) text = `${n.fn}(${all.join(', ')})`;
+    else {
+      const changed = n.args.filter((a) => !parent.args.some((b) => b.name === a.name && b.text === a.text)).map((a) => `${a.name}=${a.text}`);
+      text = `(${(changed.length ? changed : all).join(', ')})`;
+    }
+    text = shorten(text, RT_MAXLABEL);
+    label.set(n.id, text);
+    width.set(n.id, Math.max(48, measure(text, RT_FONT) + 20));
+  }
+
+  // Layout: each subtree is as wide as max(its box, its children side by side); children are centred under it.
+  const span = new Map<number, number>();
+  const measureSpan = (id: number): number => {
+    const n = nodes.get(id)!;
+    const kids = n.children.reduce((sum, c) => sum + measureSpan(c), 0) + RT_GAP * Math.max(0, n.children.length - 1);
+    span.set(id, Math.max(width.get(id)!, kids));
+    return span.get(id)!;
+  };
+  const center = new Map<number, number>();
+  const depth = new Map<number, number>();
+  const place = (id: number, left: number, d: number) => {
+    const n = nodes.get(id)!;
+    const total = span.get(id)!;
+    center.set(id, left + total / 2);
+    depth.set(id, d);
+    const kids = n.children.reduce((sum, c) => sum + span.get(c)!, 0) + RT_GAP * Math.max(0, n.children.length - 1);
+    let x = left + (total - kids) / 2;
+    for (const c of n.children) {
+      place(c, x, d + 1);
+      x += span.get(c)! + RT_GAP;
+    }
+  };
+  let left = 0;
+  for (const r of roots) {
+    measureSpan(r);
+    place(r, left, 0);
+    left += span.get(r)! + RT_GAP;
+  }
+  return { nodes, roots, recursive, label, width, center, depth, totalWidth: Math.max(0, left - RT_GAP) };
+}
+
+const RT_H = 26; // node box height
+const RT_DY = 58; // vertical spacing (room for the return value under a box)
+const RT_MAX = 400; // above this many calls, show only the current path and its children
+
+export function RecursionTreeView(p: { tree: CallTree; step: TraceStep; stepKey: number }) {
+  const { nodes, label, width, center, depth } = p.tree;
+  const path = new Set(p.step.stack.map((f) => f.id).filter((id): id is number => id !== undefined && nodes.has(id)));
+  const current = [...p.step.stack].reverse().find((f) => f.id !== undefined && nodes.has(f.id))?.id; // innermost call in the tree
+  const big = nodes.size > RT_MAX;
+  const visible = [...nodes.values()].filter(
+    (n) => n.first <= p.stepKey && (!big || path.has(n.id) || (n.parent !== undefined && path.has(n.parent))),
+  );
+  const PAD = 8;
+  const cx = (n: CallNode) => PAD + center.get(n.id)!;
+  const py = (n: CallNode) => PAD + depth.get(n.id)! * RT_DY;
+  const maxRight = Math.max(0, ...visible.map((n) => center.get(n.id)! + width.get(n.id)! / 2));
+  const maxD = Math.max(0, ...visible.map((n) => depth.get(n.id)!));
+
+  const ref = (el: SVGGElement | null) => {
+    if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // (returns a Promise in new Chromium: don't return it)
+  };
+
+  return (
+    <div className="rtree-scroll">
+      {big && <div className="muted small">{nodes.size} calls: showing the current path and its direct calls</div>}
+      <svg className="viz rtree" width={2 * PAD + maxRight} height={2 * PAD + maxD * RT_DY + RT_H + 16}>
+        {visible.map((n) => {
+          const parent = n.parent !== undefined ? nodes.get(n.parent) : undefined;
+          if (!parent || !visible.includes(parent)) return null;
+          return <line key={`e${n.id}`} className={cls('redge', path.has(n.id) && 'on-path')} x1={cx(parent)} y1={py(parent) + RT_H} x2={cx(n)} y2={py(n)} />;
+        })}
+        {visible.map((n) => {
+          const done = n.last < p.stepKey;
+          const pruned = done && n.children.length === 0 && n.last - n.first <= 1;
+          const showRet = n.returned && n.last <= p.stepKey && (done || n.id === current);
+          const w = width.get(n.id)!;
+          return (
+            <g
+              key={n.id}
+              ref={n.id === current ? ref : undefined}
+              className={cls('rnode', path.has(n.id) && 'on-path', n.id === current && 'current', done && 'done', pruned && 'pruned', n.first === p.stepKey && 'added')}
+              transform={`translate(${cx(n) - w / 2}, ${py(n)})`}
+            >
+              <title>{`${n.fn}(${n.args.map((a) => `${a.name}=${a.text}`).join(', ')})${n.returned ? ` → ${fmt(n.ret ?? null)}` : ''}`}</title>
+              <rect width={w} height={RT_H} rx={5} />
+              <text x={w / 2} y={RT_H / 2}>{label.get(n.id)}</text>
+              {showRet && (
+                <text className="ret" x={w / 2} y={RT_H + 12}>
+                  ↩ {shorten(fmtCell(n.ret ?? null), 18)}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }

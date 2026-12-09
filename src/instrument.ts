@@ -249,8 +249,20 @@ class Instrumenter {
         return;
       }
 
+      case 'return_statement': {
+        this.rw.insert(s.startIndex, this.step(line));
+        this.lambdasIn(s);
+        // `return expr;` → `return viz::ret(L, (expr));` records the returned value (not `return {a, b};`)
+        const value = s.namedChildren.find((c) => c && c.type !== 'comment');
+        if (value && value.type !== 'initializer_list') {
+          this.rw.insert(value.startIndex, `viz::ret(${line}, (`);
+          this.rw.insert(value.endIndex, '))');
+        }
+        return;
+      }
+
       default:
-        // expression_statement, return_statement, break/continue, ...
+        // expression_statement, break/continue, ...
         this.rw.insert(s.startIndex, this.step(line));
         this.lambdasIn(s);
     }
@@ -691,6 +703,32 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
 const COMPARISON = new Set(['<', '<=', '>', '>=', '==', '!=']);
 const ELEMENT_ACCESS = new Set(['top', 'back', 'front']);
 
+/** Bodies of functions and named lambdas that call themselves (directly). */
+function recursiveBodies(root: Node): Node[] {
+  const out: Node[] = [];
+  const callsItself = (body: Node | null, name: string) =>
+    !!body &&
+    body.descendantsOfType('call_expression').some((c) => {
+      const fn = c?.childForFieldName('function');
+      return fn?.text === name || fn?.text === `this->${name}`;
+    });
+  for (const fn of root.descendantsOfType('function_definition')) {
+    const name = functionDeclarator(fn?.childForFieldName('declarator') ?? null)?.childForFieldName('declarator')?.text;
+    const body = fn?.childForFieldName('body') ?? null;
+    if (name && callsItself(body, name)) out.push(body!);
+  }
+  for (const lambda of root.descendantsOfType('lambda_expression')) {
+    if (!lambda) continue;
+    const name = lambdaName(lambda);
+    const body = lambda.childForFieldName('body');
+    // `auto dfs = [&](auto&& self, ...) { ... self(self, ...); }` recurses through its first parameter
+    const params = lambda.childForFieldName('declarator')?.childForFieldName('parameters')?.namedChildren ?? [];
+    const self = params[0] ? declaredNames(params[0].childForFieldName('declarator'))[0] : undefined;
+    if ((name !== 'lambda' && callsItself(body, name)) || (self && callsItself(body, self))) out.push(body!);
+  }
+  return out;
+}
+
 /** `X.method(...)` → [X, method], when X is a plain identifier. */
 function memberCall(call: Node | null): [string, string] | undefined {
   const fn = call?.childForFieldName('function');
@@ -775,9 +813,16 @@ function inferHints(root: Node, code: string): VizHints {
     }
   }
 
+  // A vector/string pushed and popped inside a recursive function is a backtracking path (drawn horizontally).
+  const recursive = recursiveBodies(root);
+  const inRecursion = new Set<string>();
+  for (const call of root.descendantsOfType('call_expression')) {
+    const mc = memberCall(call);
+    if (call && mc?.[1] === 'pop_back' && recursive.some((b) => call.startIndex >= b.startIndex && call.endIndex <= b.endIndex)) inRecursion.add(mc[0]);
+  }
   const kinds: VizHints['kinds'] = {};
   for (const [name, methods] of Object.entries(methodsOn)) {
-    if (methods.has('pop_back') && !subscripted.has(name)) kinds[name] = 'stack';
+    if (methods.has('pop_back') && !subscripted.has(name)) kinds[name] = inRecursion.has(name) ? 'path' : 'stack';
   }
 
   const hints: VizHints = {
@@ -794,8 +839,8 @@ function inferHints(root: Node, code: string): VizHints {
     hints.windows[m[1]] = [m[2], m[3]];
     hints.pointers[m[1]] = [...new Set([...(hints.pointers[m[1]] ?? []), m[2], m[3]])];
   }
-  for (const m of code.matchAll(/@viz\s+(stack|queue|array)\(\s*(\w+)\s*\)/g)) {
-    hints.kinds[m[2]] = m[1] as 'stack' | 'queue' | 'array';
+  for (const m of code.matchAll(/@viz\s+(stack|queue|path|array)\(\s*(\w+)\s*\)/g)) {
+    hints.kinds[m[2]] = m[1] as VizHints['kinds'][string];
   }
   return hints;
 }
