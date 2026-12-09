@@ -275,12 +275,23 @@ class Instrumenter {
       if (!c) continue;
       if (c.type === 'lambda_expression') {
         const params = c.childForFieldName('declarator')?.childForFieldName('parameters') ?? null;
+        if (isComparator(params, c.childForFieldName('body'))) continue;
         this.instrumentFunction(lambdaName(c), params, c.childForFieldName('body'));
       } else if (!c.type.endsWith('_statement')) {
         this.lambdasIn(c);
       }
     }
   }
+}
+
+/**
+ * A comparator (`[](auto& a, auto& b) { return a.second > b.second; }`): two parameters, a single `return`.
+ * Not traced: sort / priority_queue call it many times per operation, which would bury the real steps.
+ */
+function isComparator(params: Node | null, body: Node | null): boolean {
+  const ps = params?.namedChildren.filter((p) => p?.type.includes('parameter_declaration')) ?? [];
+  const stmts = body?.namedChildren.filter((c) => c && c.type !== 'comment') ?? [];
+  return ps.length === 2 && stmts.length === 1 && stmts[0]!.type === 'return_statement';
 }
 
 function lambdaName(lambda: Node): string {
@@ -478,6 +489,8 @@ function toCpp(v: Json, type: string, what: string): string {
     const inner = type.slice('vector<'.length, -1);
     return `{${v.map((x, i) => toCpp(x, inner, `${what}[${i}]`)).join(',')}}`;
   }
+  if (type === 'ListNode*') return `viz_list(${toCpp(v, 'vector<int>', what)})`; // e.g. vector<ListNode*> lists
+  if (type === 'TreeNode*') return `viz_tree(${treeInit(v, what)})`;
   if (type === 'string') {
     if (typeof v !== 'string') throw new UserError('input', `\`${what}\` should be a string.`);
     return JSON.stringify(v);
@@ -515,7 +528,7 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
   if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet.`);
   const call = `viz_sol.${method.name}(${method.params.map((_, i) => `viz_a${i}`).join(', ')})`;
   const lines: string[] = [];
-  if (method.params.some(isListParam)) {
+  if (method.params.some((p) => isListParam(p) || p.type.includes('ListNode'))) {
     // [1,2,3] → a real ListNode chain; pos >= 0 links the tail back to node `pos` (LeetCode's cycle input)
     lines.push(
       'static ListNode* viz_list(const std::vector<int>& vals, int pos = -1) {',
@@ -526,7 +539,7 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
       '}',
     );
   }
-  if (method.params.some(isTreeParam)) {
+  if (method.params.some((p) => isTreeParam(p) || p.type.includes('TreeNode'))) {
     // level order with nulls → a real TreeNode tree; viz_find: LeetCode's `p = 5` means "the node with value 5"
     lines.push(
       'static TreeNode* viz_tree(const std::vector<long long>& v) {',
@@ -731,6 +744,7 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
     const cls = fn.parent?.type === 'field_declaration_list' ? fn.parent.parent : null;
     const isStatic = fn.namedChildren.some((c) => c?.type === 'storage_class_specifier' && c.text === 'static');
     const members = cls ? memberWatches(ins, cls, isStatic) : '';
+    if (fd?.childForFieldName('declarator')?.text.replace(/\s+/g, '') === 'operator()') continue; // comparator structs: see isComparator
     ins.instrumentFunction(fd?.childForFieldName('declarator')?.text ?? 'fn', fd?.childForFieldName('parameters') ?? null, fn.childForFieldName('body'), members);
   }
 

@@ -51,6 +51,9 @@ interface SetJson {
   unordered?: boolean;
 }
 
+/** Equal cell values (cells can hold node pointers, which are objects: compare by value, not identity). */
+const sameCell = (a: Json | undefined, b: Json | undefined) => a === b || (typeof a === 'object' && a !== null && JSON.stringify(a) === JSON.stringify(b));
+
 const isObj = (v: Json | undefined): v is { [k: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isMap = (v: Json | undefined): v is MapJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$map);
 const isSet = (v: Json | undefined): v is SetJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$set);
@@ -112,10 +115,8 @@ export function ValueView(p: {
     return seq.kind === 'stack' ? <StackView {...props} /> : <LaneView kind={seq.kind} {...props} />;
   }
   if (isObj(v.v) && Array.isArray(v.v.$heap)) {
-    // priority_queue: its heap array for now; the tree view comes in Phase 9
-    const items = v.v.$heap as Json[];
     const before = isObj(prev?.v) && Array.isArray(prev.v.$heap) ? (prev.v.$heap as Json[]) : undefined;
-    if (isCells(items)) return <ArrayView items={items} prev={isCells(before) ? before : undefined} ptrs={[]} stepKey={p.stepKey} crashed={false} />;
+    return <HeapView items={v.v.$heap as Json[]} prev={before} stepKey={p.stepKey} />;
   }
   if (isMap(v.v)) {
     return <MapView value={v.v} prev={isMap(prev?.v) ? prev.v : undefined} reads={reads} stepKey={p.stepKey} />;
@@ -230,7 +231,7 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; reads?: Json[]; stepKey: n
   const fmtCell = useCellFormat();
   const arrowId = useId();
   const n = p.items.length;
-  const changedIdx = p.items.map((x, i) => (p.prev !== undefined && (i >= p.prev.length || p.prev[i] !== x) ? i : -1)).filter((i) => i >= 0);
+  const changedIdx = p.items.map((x, i) => (p.prev !== undefined && (i >= p.prev.length || !sameCell(p.prev[i], x)) ? i : -1)).filter((i) => i >= 0);
   const read = new Set((p.reads ?? []).filter((r): r is number => typeof r === 'number' && r >= 0 && r < n));
   // dependency arrows: when one cell was written, arcs from the cells read to compute it
   const target = changedIdx.length === 1 ? changedIdx[0] : undefined;
@@ -467,7 +468,7 @@ function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; r
   const fmtCell = useCellFormat();
   const arrowId = useId();
   const changed: [number, number][] = [];
-  p.rows.forEach((row, r) => row.forEach((x, c) => p.prev !== undefined && p.prev[r]?.[c] !== x && changed.push([r, c])));
+  p.rows.forEach((row, r) => row.forEach((x, c) => p.prev !== undefined && !sameCell(p.prev[r]?.[c], x) && changed.push([r, c])));
   const readCells = (p.reads ?? []).filter((x): x is [number, number] => Array.isArray(x) && x.length === 2 && typeof x[0] === 'number' && typeof x[1] === 'number');
   const read = new Set(readCells.map(([r, c]) => `${r},${c}`));
   // dependency arrows: when one cell was written, arrows from the cells read to compute it (DP tables)
@@ -501,7 +502,7 @@ function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; r
           <g key={`r${r}`}>
             <text className="idx" x={-12 - padLeft * cw} y={r * GH + GH / 2}>{r}</text>
             {row.map((x, c) => {
-              const isChanged = p.prev !== undefined && p.prev[r]?.[c] !== x;
+              const isChanged = p.prev !== undefined && !sameCell(p.prev[r]?.[c], x);
               return (
                 <g
                   key={isChanged ? `${c}-${p.stepKey}` : `${c}`}
@@ -1235,5 +1236,116 @@ export function RecursionTreeView(p: { tree: CallTree; step: TraceStep; stepKey:
         })}
       </svg>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Heaps (priority_queue): the complete binary tree plus its array. Elements are matched with the
+// previous step by value, so after a push / pop each one slides from its old slot (sift up / down).
+// ---------------------------------------------------------------------------
+
+/** For each current index: the previous index of the same element (or, for a pushed one, the slot it was pushed into). */
+function matchHeap(prev: Json[] | undefined, cur: Json[]): { from: (number | undefined)[]; removed: number[] } {
+  if (!prev) return { from: cur.map(() => undefined), removed: [] };
+  const free = new Map<string, number[]>();
+  prev.forEach((x, i) => {
+    const k = JSON.stringify(x);
+    free.set(k, [...(free.get(k) ?? []), i]);
+  });
+  const from = cur.map((x, i) => {
+    const list = free.get(JSON.stringify(x));
+    if (!list?.length) return undefined;
+    // the same value nearest to this slot
+    let best = 0;
+    list.forEach((j, n) => Math.abs(j - i) < Math.abs(list[best] - i) && (best = n));
+    return list.splice(best, 1)[0];
+  });
+  const pushedSlot = prev.length; // push_back puts a new element at the end before it sifts up
+  const removed = [...free.values()].flat().sort((a, b) => a - b);
+  return { from: from.map((f) => (f === undefined && cur.length > prev.length - removed.length ? pushedSlot : f)), removed };
+}
+
+const HEAP_TREE_MAX = 63; // up to 6 levels drawn as a tree; bigger heaps show the array only
+
+function HeapView(p: { items: Json[]; prev?: Json[]; stepKey: number }) {
+  const fmtCell = useCellFormat();
+  const n = p.items.length;
+  const { from, removed } = matchHeap(p.prev, p.items);
+  if (n === 0 && removed.length === 0) return <span className="scalar mono muted">empty heap</span>;
+  const all = [...p.items, ...removed.map((i) => p.prev![i])];
+  const w = Math.max(36, ...all.map((x) => textWidth(shorten(fmtCell(x), 14)) - 4)); // node width
+  const slots = Math.max(n, ...removed.map((i) => i + 1), ...from.map((f) => (f ?? 0) + 1));
+  const levels = Math.max(1, Math.floor(Math.log2(slots)) + 1);
+  const showTree = slots <= HEAP_TREE_MAX;
+  const width = Math.max(1, 2 ** (levels - 1)) * (w + 8);
+  const LEVEL = 52;
+  const TOP = 18; // room for the "top" label
+  const treeH = showTree ? TOP + levels * LEVEL : 0;
+  const pos = (i: number) => {
+    const d = Math.floor(Math.log2(i + 1));
+    const k = i - (2 ** d - 1);
+    return { x: ((k + 0.5) * width) / 2 ** d, y: TOP + d * LEVEL + 16 };
+  };
+  const cellX = (i: number) => i * w;
+  const moved = (i: number) => from[i] !== undefined && from[i] !== i;
+  const style = (dx: number, dy: number) => ({ ['--dx' as string]: `${dx}px`, ['--dy' as string]: `${dy}px` });
+
+  return (
+    <svg className="viz heap" width={Math.max(width, slots * w) + 4} height={treeH + 30 + 18}>
+      {showTree && (
+        <g transform="translate(2, 0)">
+          {Array.from({ length: slots }, (_, i) => i)
+            .filter((i) => i > 0)
+            .map((i) => {
+              const a = pos(Math.floor((i - 1) / 2));
+              const b = pos(i);
+              return <line key={`e${i}`} className={cls('hedge', i >= n && 'gone')} x1={a.x} y1={a.y + 13} x2={b.x} y2={b.y - 13} />;
+            })}
+          {n > 0 && (
+            <text className="end-label" x={pos(0).x - w / 2 - 6} y={pos(0).y}>
+              top
+            </text>
+          )}
+          {removed.map((i) => (
+            <g key={`gone${i}-${p.stepKey}`} transform={`translate(${pos(i).x - w / 2}, ${pos(i).y - 13})`}>
+              <g className="row removed popped">
+                <rect width={w} height={26} rx={13} />
+                <text x={w / 2} y={13}>{shorten(fmtCell(p.prev![i]), 14)}</text>
+              </g>
+            </g>
+          ))}
+          {p.items.map((x, i) => {
+            const f = from[i];
+            const added = p.prev !== undefined && f === undefined;
+            const a = f !== undefined ? pos(f) : pos(i);
+            const b = pos(i);
+            return (
+              <g key={`n${i}`} transform={`translate(${b.x - w / 2}, ${b.y - 13})`}>
+                <g key={moved(i) || added ? `m${p.stepKey}` : 'still'} className={cls('hnode', moved(i) && 'moving', added && 'added', i === 0 && 'root')} style={style(a.x - b.x, a.y - b.y)}>
+                  <title>{`[${i}] ${fmt(x)}`}</title>
+                  <rect width={w} height={26} rx={13} />
+                  <text x={w / 2} y={13}>{shorten(fmtCell(x), 14)}</text>
+                </g>
+              </g>
+            );
+          })}
+        </g>
+      )}
+      <g transform={`translate(2, ${treeH + 2})`}>
+        {p.items.map((x, i) => {
+          const f = from[i];
+          return (
+            <g key={`c${i}`} transform={`translate(${cellX(i)}, 0)`}>
+              <g key={moved(i) ? `m${p.stepKey}` : 'still'} className={cls('cell', moved(i) && 'moving')} style={style(f !== undefined ? cellX(f) - cellX(i) : 0, 0)}>
+                <rect width={w} height={28} />
+                <text x={w / 2} y={14}>{shorten(fmtCell(x), 14)}</text>
+              </g>
+              <text className="idx" x={w / 2} y={38}>{i}</text>
+            </g>
+          );
+        })}
+      </g>
+      {!showTree && <text className="muted" x={4} y={treeH + 46}>{n} elements: tree view up to {HEAP_TREE_MAX}</text>}
+    </svg>
   );
 }

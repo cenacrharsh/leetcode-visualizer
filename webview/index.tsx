@@ -18,24 +18,22 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
-// Phase 8: a 2D DP table. Each step's written cell gets arrows from the cells it was computed from; i-1 / j-1 point into the strings.
+// Phase 9: a max-heap as a tree + array. Pops and pushes slide elements along the sift path.
 const DEFAULT_CODE = `class Solution {
 public:
-    int longestCommonSubsequence(string text1, string text2) {
-        int m = text1.size(), n = text2.size();
-        vector<vector<int>> dp(m + 1, vector<int>(n + 1, 0));
-        for (int i = 1; i <= m; i++) {
-            for (int j = 1; j <= n; j++) {
-                if (text1[i - 1] == text2[j - 1]) dp[i][j] = dp[i - 1][j - 1] + 1;
-                else dp[i][j] = max(dp[i - 1][j], dp[i][j - 1]);
-            }
+    int lastStoneWeight(vector<int>& stones) {
+        priority_queue<int> heap(stones.begin(), stones.end());  // max-heap
+        while (heap.size() > 1) {
+            int y = heap.top(); heap.pop();
+            int x = heap.top(); heap.pop();
+            if (x != y) heap.push(y - x);
         }
-        return dp[m][n];
+        return heap.empty() ? 0 : heap.top();
     }
 };
 `;
-const DEFAULT_INPUT = 'text1 = "abcde", text2 = "ace"\ntext1 = "abc", text2 = "def"';
-const DEFAULT_EXPECTED = '3\n0';
+const DEFAULT_INPUT = 'stones = [2,7,4,1,8,1]\nstones = [1]';
+const DEFAULT_EXPECTED = '1\n1';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };

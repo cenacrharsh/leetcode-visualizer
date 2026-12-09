@@ -34,7 +34,7 @@ That produces `leetcode-visualizer-0.0.1.vsix`. In VS Code: Extensions view → 
 3. Optional: the expected outputs, one line per test case, e.g. `[0,1]`.
 4. **▶ Run & Record**. Each test case gets a ✅/❌ tab, and the first failing one opens automatically. Step with ◀ ▶ (or ← → keys), drag the slider, or press ▷ / Space to play.
 
-Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, `ListNode*` inputs (`head = [1,2,3]`, plus LeetCode's `pos = 1` for cycle problems), and `TreeNode*` inputs in level order (`root = [3,9,20,null,null,15,7]`). In problems like Lowest Common Ancestor, `p = 5` means the node with value 5. Any return type: a returned list prints as `[1,2,3]`, a tree in level order, and a node of the input tree as its value.
+Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, `ListNode*` inputs (`head = [1,2,3]`, plus LeetCode's `pos = 1` for cycle problems), and `TreeNode*` inputs in level order (`root = [3,9,20,null,null,15,7]`), and vectors of them (`lists = [[1,4,5],[1,3,4]]` for `vector<ListNode*>`). In problems like Lowest Common Ancestor, `p = 5` means the node with value 5. Any return type: a returned list prints as `[1,2,3]`, a tree in level order, and a node of the input tree as its value.
 Inside the solution, everything is recorded. These get a visual view:
 
 | Structure | View |
@@ -47,9 +47,10 @@ Inside the solution, everything is recorded. These get a visual view:
 | `queue`, `deque` | A horizontal lane with `front` / `back`. Dequeued elements slide out of the front. |
 | A stack/queue of **indexes** (`temps[st.top()]`) | Each element also shows the array value. On the array, indexes on the stack are tinted and the ones just popped are outlined in red (monotonic stacks). |
 | Binary trees (`TreeNode*`, or any struct with `val` + `left` + `right`) | A tidy tree, laid out again each step, so swapped subtrees slide to their new side. The current node is ringed, the recursion path (nodes the outer calls point at) dashed, and visited nodes tinted. Pointer variables are labels next to their node. |
+| `priority_queue` (any comparator) | The heap as a **binary tree** (root labelled `top`) plus its array. After a push / pop, elements slide from their old slot, so you see the sift-up / sift-down. Heaps of node pointers show node values. |
 | Linked lists (`ListNode*`, or any struct with `val` + `next`) | Nodes and `next` arrows. Each node keeps its position for the whole run, so relinking shows as arrows moving. Pointer variables (`prev`, `curr`, `slow`, `fast`, `dummy`, …) are labels above their node, and `nullptr` has a `∅` slot. Cycles are drawn as an arrow back. |
 
-`priority_queue` is shown as its heap array for now, and `pair` as two cells (see the roadmap in `BRAINSTORM.md`). Class member variables are shown in every method (marked `· member`). Containers of node pointers (a BFS `queue<TreeNode*>`) show node values (`→9`).
+`pair` is shown as two cells (see the roadmap in `BRAINSTORM.md`). Class member variables are shown in every method (marked `· member`). Containers of node pointers (a BFS `queue<TreeNode*>`) show node values (`→9`).
 
 **Call stack:** with recursion, a breadcrumb at the top lists the active calls with their arguments (`maxDepth(root→20)`). Only the innermost call's variables are open; click a call to open it.
 
@@ -63,6 +64,8 @@ Inside the solution, everything is recorded. These get a visual view:
 - in the recursion tree, a call that returned straight from a memo / dp / cache lookup is marked `memo hit`
 
 Indexes written as `name ± k` (`text2[j - 1]`) become pointers labelled `j-1` at the right cell.
+
+**Comparators aren't traced:** a two-argument lambda that is a single `return` (`sort(…, [](auto& a, auto& b) { return a[0] < b[0]; })`) and `operator()` of comparator structs run without steps, because a sort or heap calls them many times per operation.
 
 **Backtracking:** a `vector`/`string` pushed and popped inside a recursive function is drawn as a horizontal **path** that grows and shrinks (`// @viz path(x)` to force it). A `vector<string>` board (N-Queens) is drawn as a character grid with `board[r][c]` cursors.
 

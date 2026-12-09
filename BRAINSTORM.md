@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–8 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 and [§20](#20-phase-8-status-2026-12-09) for Phase 8.
+> Status: **Phases 0–9 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8 and [§21](#21-phase-9-status-2026-12-09) for Phase 9.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -505,7 +505,6 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G10 | Queue/deque diff is a heuristic: with repeated values, an ambiguous step can animate the removal at the wrong end | P4 | 🔴 open |
 | G11 | Design problems: steps exist only inside method calls, so nothing is shown between operations, and the current operation isn't labeled | P4 | 🔴 open |
 | G12 | Out-of-class method definitions (`int Foo::bar() {…}`) get no member watches | P4 | 🔴 open |
-| G13 | `priority_queue` is drawn as its heap array | P4 | 🟡 Phase 9 (heap tree view) |
 | G14 | Only the innermost frame's pointers get labels in the list view (recursive list solutions) | P5 | 🔴 open |
 | G15 | A deleted node stays drawn with no "deleted" mark (`delete` is a no-op during runs) | P5 | 🔴 open: could record deleted addresses in the runtime |
 | G16 | Lists rebuilt with new nodes keep growing to the right (positions are never reused) | P5 | 🔴 open |
@@ -528,6 +527,10 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G35 | Index pointers understand `name` and `name ± k` only; other index expressions (`lo + (hi - lo) / 2`, `n - i - 1`) still put an arrow at each identifier's own value | P8 | 🔴 open |
 | G36 | "memo hit" is a heuristic: a call that returned within 3 steps after reading a variable named like memo/dp/cache | P8 | 🔴 open |
 | G37 | `vector<int> cnt(128); cnt[c]` with a `char` index logs the read as a character, so it isn't matched to the cell | P8 | 🔴 open (small) |
+| G38 | Heap animation matches elements **by value** between steps: with duplicates an element may slide from a different slot than it really came from, and each push/pop is one library call, so the individual sift swaps aren't recorded, only start → end | P9 | 🔴 open |
+| G39 | Comparators (two-argument single-`return` lambdas, `operator()` of structs) aren't traced at all, so a bug inside a comparator can't be stepped through | P9 | 🔴 open: a toggle / `// @viz trace` to include them |
+| G40 | Heaps built by hand on a vector (`make_heap` / `push_heap` / `pop_heap`) are drawn as plain arrays | P9 | 🔴 open |
+| G41 | The heap tree is drawn up to 63 elements; bigger heaps show the array only | P9 | 🔴 open (fine at LeetCode sizes) |
 
 ### Resolved
 | # | Gap | From | Fixed in |
@@ -547,6 +550,9 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | R13 | Memo hits looked like ordinary calls in the recursion tree (was G30) | P7 | ✅ P8: `memo hit` mark |
 | R14 | `text2[j - 1]` drew the pointer at `j` (one past) instead of `j - 1` | P1 | ✅ P8: `name ± k` index pointers labelled `j-1` |
 | R15 | With animation off, the cell written in a step wasn't marked at all | P8 | ✅ P8: a solid outline on changed cells for the whole step |
+| R16 | `priority_queue` was drawn as its flat heap array (was G13) | P4 | ✅ P9: tree + array view with sift animation |
+| R17 | Arrays/grids holding node pointers were outlined as "changed" on every step (pointer cells are objects; compared by identity) | P9 | ✅ P9: cells compared by value |
+| R18 | Comparator lambdas / `operator()` produced a step and a frame for every comparison during `sort` / heap operations | P0 | ✅ P9: comparators not traced (see G39) |
 
 ## 19. Phase 7 status (2026-12-08)
 
@@ -580,6 +586,20 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 - **Acceptance:** House Robber, Coin Change, Longest Common Subsequence, Edit Distance, Unique Paths, memoized Climbing Stairs. All 53 samples pass (read tracking wraps every subscript in every older sample too), and the panel was checked in headless Chrome with a dark-blue theme.
 - **Starter example:** Longest Common Subsequence.
 - **Backlog:** G4, G5, G30 resolved (R11–R13), plus R14 and R15. New gaps G32–G37.
+
+## 21. Phase 9 status (2026-12-09)
+
+**Built:** heaps / priority queues.
+
+- **Heap view** for `{"$heap": […]}` (any `priority_queue`, any comparator): the complete binary tree (root labelled `top`; edges to slots that were just emptied are dashed) above the array with indexes.
+- **Sift animation:** elements are matched with the previous step by value (the same value nearest to each slot). A pushed element starts from the slot `push_back` put it in (the end); a popped one stays one step as a ghost lifting off. Each element slides from its previous slot to its new one in both the tree and the array (`heap-move` keyframes with per-element `--dx/--dy`), and moved elements are outlined.
+- **Node pointers in heaps** (Merge k Sorted Lists) show node values (`→2`) through the heap context, next to the linked-list view.
+- **Inputs:** `vector<ListNode*>` / `vector<TreeNode*>` parameters (`lists = [[1,4,5],[1,3,4],[2,6]]`) build real lists / trees per element.
+- **Comparators not traced:** a two-parameter lambda whose body is a single `return`, and `operator()` definitions, get no frame and no steps. Before this, `sort` / heap operations produced a step per comparison.
+- **Fix:** cells holding pointer objects were "changed" every step (identity comparison); now compared by value.
+- **Acceptance:** Kth Largest Element (min-heap with `greater<int>`), Top K Frequent Elements (heap of pairs), Merge k Sorted Lists (comparator struct + node pointers), Last Stone Weight (max-heap), plus Merge Intervals (sort with a comparator lambda). All 58 samples pass, and the panel was checked in headless Chrome with a dark-blue theme.
+- **Starter example:** Last Stone Weight.
+- **Backlog:** G13 resolved (R16), plus R17 and R18. New gaps G38–G41.
 ---
 
 ## Q&A notes
