@@ -631,6 +631,50 @@ function designHarness(classes: Map<string, Node>, cases: TestCase[]): string {
   return lines.join('\n');
 }
 
+/** Whether `n` is inside a function body, and not inside a `for (init; …)` initializer (that text is moved). */
+function trackable(n: Node): boolean {
+  let inBody = false;
+  for (let child: Node = n, p = n.parent; p; child = p, p = p.parent) {
+    if (p.type === 'for_statement' && p.childForFieldName('initializer')?.id === child.id) return false;
+    if (p.type === 'compound_statement') inBody = true;
+  }
+  return inBody;
+}
+
+const LOOKUPS = new Set(['count', 'find', 'at']);
+
+/**
+ * Read tracking: `arr[i]` → `arr[viz::ix("arr", i)]`, `grid[i][j]` → `grid[viz::ixr(i)][viz::jx("grid", j)]`,
+ * `m.count(k)` / `find` / `at` → `m.count(viz::ix("m", k))`. Indexes and keys are returned unchanged.
+ */
+function instrumentAccesses(rw: Rewriter, root: Node) {
+  const wrapInside = (brackets: Node, open: string) => {
+    rw.insert(brackets.startIndex + 1, open);
+    rw.insert(brackets.endIndex - 1, ')');
+  };
+  for (const sub of root.descendantsOfType('subscript_expression')) {
+    if (!sub || !trackable(sub)) continue;
+    const arr = sub.childForFieldName('argument');
+    const idx = sub.childForFieldName('indices');
+    const inner = idx?.namedChildren.filter((c) => c && c.type !== 'comment') ?? [];
+    if (!arr || !idx || !idx.text.startsWith('[') || inner.length !== 1 || inner[0]!.type === 'initializer_list') continue;
+    if (arr.type === 'identifier') {
+      const isRow = sub.parent?.type === 'subscript_expression' && sub.parent.childForFieldName('argument')?.id === sub.id;
+      wrapInside(idx, isRow ? 'viz::ixr(' : `viz::ix(${cppString(arr.text)}, `);
+    } else if (arr.type === 'subscript_expression' && arr.childForFieldName('argument')?.type === 'identifier') {
+      wrapInside(idx, `viz::jx(${cppString(arr.childForFieldName('argument')!.text)}, `);
+    }
+  }
+  for (const call of root.descendantsOfType('call_expression')) {
+    const mc = memberCall(call);
+    if (!call || !mc || !LOOKUPS.has(mc[1]) || !trackable(call)) continue;
+    const args = call.childForFieldName('arguments')?.namedChildren.filter((c) => c && c.type !== 'comment') ?? [];
+    if (args.length !== 1 || args[0]!.type === 'initializer_list') continue;
+    rw.insert(args[0]!.startIndex, `viz::ix(${cppString(mc[0])}, `);
+    rw.insert(args[0]!.endIndex, ')');
+  }
+}
+
 /** Watches for a class's data members, added to each of its methods' frames. */
 function memberWatches(ins: Instrumenter, cls: Node, inStaticMethod: boolean): string {
   let out = '';
@@ -689,6 +733,8 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
     const members = cls ? memberWatches(ins, cls, isStatic) : '';
     ins.instrumentFunction(fd?.childForFieldName('declarator')?.text ?? 'fn', fd?.childForFieldName('parameters') ?? null, fn.childForFieldName('body'), members);
   }
+
+  instrumentAccesses(ins.rw, root);
 
   const defines = [];
   if (classes.has('ListNode')) defines.push('VIZ_USER_LISTNODE');
@@ -797,7 +843,11 @@ function inferHints(root: Node, code: string): VizHints {
     const indices = sub.childForFieldName('indices');
     if (arr?.type === 'identifier') {
       subscripted.add(arr.text);
-      identifiers(indices).forEach((id) => addPointer(arr.text, id));
+      // `text2[j - 1]` → a pointer "j-1" (drawn at j - 1); other index expressions → each identifier in them
+      const single = indices?.namedChildren.length === 1 ? indices.namedChildren[0] : null;
+      const offset = single?.type === 'binary_expression' ? /^([A-Za-z_]\w*)\s*([+-])\s*(\d+)$/.exec(single.text) : null;
+      if (offset) addPointer(arr.text, `${offset[1]}${offset[2]}${offset[3]}`);
+      else identifiers(indices).forEach((id) => addPointer(arr.text, id));
       // temps[st.top()] / nums[dq.front()]  or  temps[j] with j = st.top()
       for (const call of indices?.descendantsOfType('call_expression') ?? []) {
         const mc = memberCall(call);

@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–7 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), and [§19](#19-phase-7-status-2026-12-08) for Phase 7.
+> Status: **Phases 0–8 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 and [§20](#20-phase-8-status-2026-12-09) for Phase 8.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -498,8 +498,6 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G1 | No AI features yet (narrator, error explainer, Find my bug, edge cases) | Plan | 🟡 AI track §9.2 (AI-0 → AI-3) |
 | G2 | `switch` bodies with declarations, `goto`, and macros are only lightly instrumented | POC | 🔴 open |
 | G3 | Answers accepted "in any order" (Group Anagrams with `unordered_map`, Subsets, Permutations) can show ❌ for a correct answer, because the comparison is exact | P2 | 🔴 open: needs an "any order" toggle or per-problem comparison |
-| G4 | Maps don't highlight the key being *looked up* (`count`/`find`/`[]` reads) | P2 | 🟡 Phase 8 (read tracking) |
-| G5 | Grids/arrays approximate "cells being read" with cursors; no real read tracking | P3 | 🟡 Phase 8 (read tracking for DP dependency arrows) |
 | G6 | `pair` is shown as two plain cells | P2 | 🔴 open (small) |
 | G7 | Windows are inclusive `[l, r]`; a half-open `[l, r)` window is shaded one cell too wide | P3 | 🔴 open: could infer from `r - l` vs `r - l + 1`, or `// @viz window` |
 | G8 | 3D+ containers are shown as text | P3 | 🔴 open |
@@ -523,8 +521,13 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G27 | `return x;` is wrapped as `return viz::ret(L, (x));`, which returns a reference to `x`, so the function's return copies instead of moving. A move-only local (`unique_ptr`) would fail to compile | P7 | 🔴 open (rare in LeetCode): skip wrapping when the return type isn't copyable, or wrap with a move |
 | G28 | Recursion tree layout is fixed per test case and grows wide for big trees. Above 400 calls only the current path and its direct calls are shown | P7 | 🔴 open: collapse finished subtrees, zoom |
 | G29 | Recursion tree labels hide arguments passed by non-const reference (shared state) unless they are a detected path; a reference param that really is the per-call state is hidden | P7 | 🔴 open: `// @viz` override for tree labels |
-| G30 | Memoized recursion (top-down DP) shows cache hits as normal leaves; no "memo hit" mark | P7 | 🟡 Phase 8 (memo view) |
 | G31 | `scrollIntoView` on the current recursion-tree node can also scroll the outer canvas while stepping | P7 | 🔴 open: scroll only the tree's own container |
+| G32 | Reads are logged by **variable name** and shown only in the innermost frame. A same-named variable in an outer frame, or an alias (`auto& row = grid[i]; row[j]`), isn't linked to the real container | P8 | 🔴 open |
+| G33 | Read tracking covers `a[i]`, `a[i][j]`, `.count/.find/.at`; 3D+ subscripts, iterators, range-for over a container, and `.front()/.back()` reads aren't tracked. Capped at 64 accesses per step | P8 | 🔴 open |
+| G34 | Dependency arrows appear only when exactly one cell of that array/grid changed in the step, and only within the same variable; reads from other arrays are outlined, not connected by arrows | P8 | 🔴 open: cross-variable arrows |
+| G35 | Index pointers understand `name` and `name ± k` only; other index expressions (`lo + (hi - lo) / 2`, `n - i - 1`) still put an arrow at each identifier's own value | P8 | 🔴 open |
+| G36 | "memo hit" is a heuristic: a call that returned within 3 steps after reading a variable named like memo/dp/cache | P8 | 🔴 open |
+| G37 | `vector<int> cnt(128); cnt[c]` with a `char` index logs the read as a character, so it isn't matched to the cell | P8 | 🔴 open (small) |
 
 ### Resolved
 | # | Gap | From | Fixed in |
@@ -539,6 +542,11 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | R8 | A pointer to a deleted node could crash the visualizer | P5 | ✅ P5 (no-op `delete` + readable-pointer check) |
 | R9 | No step showed a function's return value (was G24) | POC | ✅ P7 (`viz::ret` return steps, `↩ returns` badge, return values in the recursion tree) |
 | R10 | Recursion tree hard to read in Harsh's theme: labels cut off (one fixed box width capped at 190px, char width guessed as 7.8px) and edges/borders at 30–55% opacity nearly invisible on dark-blue themes | P7 (Harsh's test) | ✅ P7: each box sized to its full label, text measured with the real editor font (canvas `measureText`, used for all cell sizing), subtree-width layout so boxes never overlap, solid theme colours instead of low opacity |
+| R11 | Map lookups weren't highlighted (was G4) | P2 | ✅ P8: looked-up keys outlined; misses shown as `not found` rows |
+| R12 | No real read tracking, "cells read" approximated by cursors (was G5) | P3 | ✅ P8: `viz::ix/ixr/jx` access log, read outlines, dependency arrows |
+| R13 | Memo hits looked like ordinary calls in the recursion tree (was G30) | P7 | ✅ P8: `memo hit` mark |
+| R14 | `text2[j - 1]` drew the pointer at `j` (one past) instead of `j - 1` | P1 | ✅ P8: `name ± k` index pointers labelled `j-1` |
+| R15 | With animation off, the cell written in a step wasn't marked at all | P8 | ✅ P8: a solid outline on changed cells for the whole step |
 
 ## 19. Phase 7 status (2026-12-08)
 
@@ -555,6 +563,23 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 - **Starter example:** Subsets.
 - **Backlog:** G24 resolved (now R9); new gaps G27–G31 added to §18.
 - **After Harsh's test:** the recursion tree was hard to read in his theme (cut-off labels, faint edges). Fixed as R10: per-box widths, real font measurement, subtree layout, solid colours. Checked in a dark-blue theme with Courier New.
+
+## 20. Phase 8 status (2026-12-09)
+
+**Built:** dynamic programming views: read tracking, dependency arrows, lookups, memo hits.
+
+- **Runtime read log:** the instrumenter wraps `arr[i]` as `arr[viz::ix("arr", i)]`, `grid[i][j]` as `grid[viz::ixr(i)][viz::jx("grid", j)]` (C++17 evaluates `a` before `b` in `a[b]`, so the row is known when the column arrives), and the argument of `m.count/find/at(k)` as `viz::ix("m", k)`. Each wrapper logs the index/key and returns it unchanged; the log is written with the next step as `"acc"`. Braced keys and `for` initializers (which are moved) are skipped. Keys are serialized with `open_memstream`.
+- **UI:**
+  - **Reads:** a cell or key read since the previous step is outlined in green.
+  - **Writes:** a changed cell gets a solid outline for the whole step, as well as the flash.
+  - **Dependency arrows:** when exactly one cell of an array/grid changed, arrows go to it from the other cells of the same variable that were read. They arc above arrays and run straight inside grids.
+  - **Lookups:** a map/set lookup that misses shows as a dashed `not found` row.
+  - Reads are shown for the innermost frame only.
+- **Memo hits:** a recursion-tree call that returned within 3 steps after reading a memo/dp/cache variable is marked `memo hit`.
+- **Offset pointers:** `text2[j - 1]` gives a pointer `j-1` at the right cell, instead of an arrow at `j`.
+- **Acceptance:** House Robber, Coin Change, Longest Common Subsequence, Edit Distance, Unique Paths, memoized Climbing Stairs. All 53 samples pass (read tracking wraps every subscript in every older sample too), and the panel was checked in headless Chrome with a dark-blue theme.
+- **Starter example:** Longest Common Subsequence.
+- **Backlog:** G4, G5, G30 resolved (R11–R13), plus R14 and R15. New gaps G32–G37.
 ---
 
 ## Q&A notes

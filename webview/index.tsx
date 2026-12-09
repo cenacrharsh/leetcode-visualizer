@@ -18,28 +18,24 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
-// Phase 7: backtracking. A recursion tree with each call's start/path, the path growing and shrinking, results piling up.
+// Phase 8: a 2D DP table. Each step's written cell gets arrows from the cells it was computed from; i-1 / j-1 point into the strings.
 const DEFAULT_CODE = `class Solution {
 public:
-    vector<vector<int>> subsets(vector<int>& nums) {
-        vector<vector<int>> result;
-        vector<int> path;
-        backtrack(nums, 0, path, result);
-        return result;
-    }
-
-    void backtrack(vector<int>& nums, int start, vector<int>& path, vector<vector<int>>& result) {
-        result.push_back(path);
-        for (int i = start; i < nums.size(); i++) {
-            path.push_back(nums[i]);
-            backtrack(nums, i + 1, path, result);
-            path.pop_back();
+    int longestCommonSubsequence(string text1, string text2) {
+        int m = text1.size(), n = text2.size();
+        vector<vector<int>> dp(m + 1, vector<int>(n + 1, 0));
+        for (int i = 1; i <= m; i++) {
+            for (int j = 1; j <= n; j++) {
+                if (text1[i - 1] == text2[j - 1]) dp[i][j] = dp[i - 1][j - 1] + 1;
+                else dp[i][j] = max(dp[i - 1][j], dp[i][j - 1]);
+            }
         }
+        return dp[m][n];
     }
 };
 `;
-const DEFAULT_INPUT = 'nums = [1,2,3]\nnums = [0]';
-const DEFAULT_EXPECTED = '[[],[1],[1,2],[1,2,3],[1,3],[2],[2,3],[3]]\n[[],[0]]';
+const DEFAULT_INPUT = 'text1 = "abcde", text2 = "ace"\ntext1 = "abc", text2 = "def"';
+const DEFAULT_EXPECTED = '3\n0';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
@@ -403,7 +399,7 @@ function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame;
             <button className={cls('icon', p.pinned.includes(v.n) && 'on')} title="Pin to top" onClick={() => p.onPin(v.n)}>📌</button>
             <button className="icon" title="Hide" onClick={() => p.onHide(v.n)}>✕</button>
           </div>
-          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} prevFrame={p.prevFrame} heap={p.step?.heap} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
+          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} prevFrame={p.prevFrame} heap={p.step?.heap} reads={p.active ? p.step?.acc?.filter(([n]) => n === v.n).map(([, k]) => k) : undefined} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
         </div>
       ))}
     </div>

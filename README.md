@@ -55,6 +55,15 @@ Inside the solution, everything is recorded. These get a visual view:
 
 **Recursion tree:** when a function calls itself, a tree of every call so far appears. Each node shows its arguments (recursive calls show only what changed, like `(start=2, path=[1,2])`), and **its return value appears when it returns** (`↩ 3`). The current call path is highlighted, finished calls are greyed, and calls that returned immediately (base cases, pruned branches) are dashed. Helper calls that aren't recursive are left out. The active call also shows `↩ returns …` on the step where it returns.
 
+**Reads and dependencies (DP):** every `arr[i]`, `grid[i][j]`, `m[key]`, `m.count(k)` / `find` / `at` is tracked. On each step:
+- the cells / keys read since the previous step are outlined in green
+- the cell written has a solid outline (and flashes)
+- when exactly one cell of an array or grid was written, **green arrows go from the cells it was computed from to it** (`dp[i][j] = dp[i-1][j-1] + 1`)
+- a map/set lookup that **missed** (`seen.count(7)` → 0) shows as a dashed `not found` row
+- in the recursion tree, a call that returned straight from a memo / dp / cache lookup is marked `memo hit`
+
+Indexes written as `name ± k` (`text2[j - 1]`) become pointers labelled `j-1` at the right cell.
+
 **Backtracking:** a `vector`/`string` pushed and popped inside a recursive function is drawn as a horizontal **path** that grows and shrinks (`// @viz path(x)` to force it). A `vector<string>` board (N-Queens) is drawn as a character grid with `board[r][c]` cursors.
 
 An index outside the array (like `i == n` when a loop ends) is drawn grey and dashed. It turns red only on the step where the run crashed.

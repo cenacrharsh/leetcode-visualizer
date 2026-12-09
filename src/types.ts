@@ -33,6 +33,7 @@ export interface TraceStep {
   stack: TraceFrame[]; // outermost first
   heap?: Record<string, HeapNode>; // nodes reachable from the variables, by address
   ret?: Json; // present when the innermost call returns this value at this step
+  acc?: [string, Json][]; // cells / keys read since the previous step: [variable, index | [row, col] | key]
 }
 
 export interface RunError {

@@ -221,6 +221,54 @@ struct Watch {
   }
 };
 
+// ---------- read tracking ----------
+// `arr[i]` is instrumented as `arr[viz::ix("arr", i)]` (and `grid[i][j]` as `grid[viz::ixr(i)][viz::jx("grid", j)]`,
+// `m.count(k)` as `m.count(viz::ix("m", k))`): each access is logged and written with the next step, so the UI can
+// show which cells / keys a statement read (writes come from comparing values between steps).
+struct Access {
+  const char* name;
+  std::string key;  // JSON: an index, a [row, col] pair, or a map key
+};
+inline std::vector<Access>& accesses() { static std::vector<Access> v; return v; }
+inline std::vector<long long>& pendingRows() { static std::vector<long long> v; return v; }
+constexpr size_t kMaxAccesses = 64;  // per step
+
+template <class K> std::string keyJson(const K& k) {
+  if constexpr (std::is_integral_v<K> && !std::is_same_v<K, bool> && !std::is_same_v<K, char>) {
+    return std::to_string((long long)k);
+  } else {
+    char* buf = nullptr;
+    size_t len = 0;
+    FILE* m = open_memstream(&buf, &len);
+    budget() = 50;
+    ser(m, k);
+    fclose(m);
+    std::string out(buf, len);
+    free(buf);
+    heapRefs().clear();  // a node pointer key must not leak into the next step's heap
+    return out;
+  }
+}
+
+/** A 1D index or a map/set key, logged and returned unchanged. */
+template <class K> K&& ix(const char* name, K&& k) {
+  if (accesses().size() < kMaxAccesses) accesses().push_back({name, keyJson(std::decay_t<K>(k))});
+  return std::forward<K>(k);
+}
+/** The row of `grid[row][col]`: remembered until the column arrives (C++17 evaluates `a` before `b` in `a[b]`). */
+template <class K> K&& ixr(K&& k) {
+  pendingRows().push_back(std::is_integral_v<std::decay_t<K>> ? (long long)k : -1);
+  return std::forward<K>(k);
+}
+template <class K> K&& jx(const char* name, K&& k) {
+  long long row = -1;
+  if (!pendingRows().empty()) { row = pendingRows().back(); pendingRows().pop_back(); }
+  if (accesses().size() < kMaxAccesses && std::is_integral_v<std::decay_t<K>>) {
+    accesses().push_back({name, "[" + std::to_string(row) + "," + std::to_string((long long)k) + "]"});
+  }
+  return std::forward<K>(k);
+}
+
 /** One step: the line, the call stack with every watched variable, and the reachable nodes.
     `ret` (if given) writes the value the innermost call is returning at this step. */
 inline void stepWith(int line, const std::function<void(FILE*)>& ret) {
@@ -237,6 +285,15 @@ inline void stepWith(int line, const std::function<void(FILE*)>& ret) {
     budget() = kVarBudget;
     ret(f);
     fputc(',', f);
+  }
+  if (!accesses().empty()) {
+    fputs("\"acc\":[", f);
+    for (size_t i = 0; i < accesses().size(); ++i) {
+      if (i) fputc(',', f);
+      fputc('[', f); serString(f, accesses()[i].name); fputc(',', f); fputs(accesses()[i].key.c_str(), f); fputc(']', f);
+    }
+    fputs("],", f);
+    accesses().clear();
   }
   fputs("\"stack\":[", f);
   const auto& fs = frames();

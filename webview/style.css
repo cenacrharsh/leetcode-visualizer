@@ -97,7 +97,7 @@ svg.viz text { fill: var(--vscode-foreground); dominant-baseline: central; text-
 svg.viz text.idx { fill: var(--muted); font-size: 10px; }
 svg.viz rect { fill: var(--cell-bg); stroke: var(--border); }
 svg.viz .slide { transition: transform var(--dur) ease-in-out; }
-svg.viz .cell.changed rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
+svg.viz .cell.changed rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; stroke: var(--accent); stroke-width: 2; } /* outline stays for the step (visible with animation off) */
 svg.viz .ptr path { fill: var(--accent); }
 svg.viz .ptr text { fill: var(--accent); font-weight: 700; font-size: 12px; }
 /* out of bounds: normal when a loop ends (i == n); red only on the step where the run crashed */
@@ -165,6 +165,14 @@ svg.rtree .rnode.current text { font-weight: 700; }
 svg.rtree .rnode.added rect { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
 svg.rtree .rnode .ret { fill: var(--ok); font-size: 11px; font-weight: 700; }
 .ret-badge { color: var(--ok); font-weight: 700; }
+
+/* read tracking (DP): cells / keys read since the previous step, and arrows from them to the cell written */
+svg.viz .cell.read rect, svg.viz .row.read rect { stroke: var(--ok); stroke-width: 2.5; }
+svg.viz .dep { fill: none; stroke: var(--ok); stroke-width: 2; }
+svg.viz .dep-head path { fill: var(--ok); }
+svg.viz .row.missing rect { fill: none; stroke: var(--muted); stroke-dasharray: 4 3; }
+svg.viz .row.missing text { fill: var(--muted); font-style: italic; }
+svg.rtree .rnode.memo rect { stroke: var(--ok); stroke-dasharray: 2 2; }
 
 /* monotonic stack: array indexes currently on the stack, and the ones just popped */
 svg.viz .cell.member rect { fill: var(--member); }

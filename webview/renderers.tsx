@@ -1,7 +1,7 @@
 // Visual renderers for traced values (SVG). Animation rules (BRAINSTORM §6.2):
 // elements are keyed by a stable identity so they move instead of being redrawn; CSS transitions
 // on `transform` (duration --dur) do the motion; a flash restarts by re-keying an inner element.
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useId } from 'react';
 import type { HeapNode, Json, PtrJson, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
 
 export const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ');
@@ -91,8 +91,10 @@ export function ValueView(p: {
   stepKey: number;
   crashed: boolean;
   heap?: Record<string, HeapNode>;
+  reads?: Json[]; // indexes / [row, col] / keys this variable was read at since the previous step
 }) {
   const { v, prev } = p;
+  const reads = p.reads ?? [];
   if (isPtr(v.v) || (v.v === null && v.t.includes('*'))) {
     // A node pointer: drawn as a label in the linked-list view; here just where it points.
     const node = ptrAddr(v.v) ? p.heap?.[ptrAddr(v.v)!] : undefined;
@@ -116,25 +118,25 @@ export function ValueView(p: {
     if (isCells(items)) return <ArrayView items={items} prev={isCells(before) ? before : undefined} ptrs={[]} stepKey={p.stepKey} crashed={false} />;
   }
   if (isMap(v.v)) {
-    return <MapView value={v.v} prev={isMap(prev?.v) ? prev.v : undefined} stepKey={p.stepKey} />;
+    return <MapView value={v.v} prev={isMap(prev?.v) ? prev.v : undefined} reads={reads} stepKey={p.stepKey} />;
   }
   if (isSet(v.v)) {
-    return <SetView value={v.v} prev={isSet(prev?.v) ? prev.v : undefined} stepKey={p.stepKey} />;
+    return <SetView value={v.v} prev={isSet(prev?.v) ? prev.v : undefined} reads={reads} stepKey={p.stepKey} />;
   }
   if (isStringGrid(v.v)) {
     const rows = v.v.map((r) => [...r]);
     const before = isStringGrid(prev?.v) ? prev.v.map((r) => [...r]) : undefined;
-    return <GridView rows={rows} prev={before} cursors={cursorPositions(v.n, p.frame, p.hints)} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <GridView rows={rows} prev={before} cursors={cursorPositions(v.n, p.frame, p.hints)} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   if (isGrid(v.v)) {
-    return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   const marks = arrayMarks(v.n, p.frame, p.prevFrame, p.hints);
   if (isCells(v.v)) {
-    return <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} {...marks} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} {...marks} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   if (typeof v.v === 'string' && /string/.test(v.t)) {
-    return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} {...marks} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} {...marks} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   const changed = prev !== undefined && JSON.stringify(prev.v) !== JSON.stringify(v.v);
   return (
@@ -191,9 +193,11 @@ function arrayMarks(arr: string, frame: TraceFrame, prevFrame: TraceFrame | unde
     break;
   }
   const ptrs: Ptr[] = [];
-  for (const name of names) {
-    const index = intVar(frame, name);
-    if (index !== undefined) ptrs.push({ name, index });
+  for (const spec of names) {
+    // "j" or "j-1" / "i+1" (an index written as `name ± k`)
+    const m = /^(\w+)([+-]\d+)?$/.exec(spec);
+    const value = m ? intVar(frame, m[1]) : undefined;
+    if (m && value !== undefined) ptrs.push({ name: spec, index: value + Number(m[2] ?? 0) });
   }
   let members: Set<number> | undefined;
   let evicted: Set<number> | undefined;
@@ -222,9 +226,15 @@ const CH = 34; // cell height
 const IDX = 20; // index label row
 const PTR = 26; // height of one pointer row
 
-function ArrayView(p: { items: Cell[]; prev?: Cell[]; stepKey: number; crashed: boolean } & ArrayMarks) {
+function ArrayView(p: { items: Cell[]; prev?: Cell[]; reads?: Json[]; stepKey: number; crashed: boolean } & ArrayMarks) {
   const fmtCell = useCellFormat();
+  const arrowId = useId();
   const n = p.items.length;
+  const changedIdx = p.items.map((x, i) => (p.prev !== undefined && (i >= p.prev.length || p.prev[i] !== x) ? i : -1)).filter((i) => i >= 0);
+  const read = new Set((p.reads ?? []).filter((r): r is number => typeof r === 'number' && r >= 0 && r < n));
+  // dependency arrows: when one cell was written, arcs from the cells read to compute it
+  const target = changedIdx.length === 1 ? changedIdx[0] : undefined;
+  const sources = target === undefined ? [] : [...read].filter((i) => i !== target);
   const levels = new Map<number, number>();
   const placed = p.ptrs.map((ptr) => {
     const slot = clamp(ptr.index, -1, n);
@@ -236,19 +246,25 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; stepKey: number; crashed: 
   const rightPad = placed.some((x) => x.slot >= n) ? 1 : 0;
   const rows = Math.max(0, ...placed.map((x) => x.level + 1));
   const width = (Math.max(n, 1) + leftPad + rightPad) * CW + 2;
-  const height = CH + IDX + rows * PTR + 4;
+  const ARC = 18; // room above the cells for dependency arcs
+  const height = ARC + CH + IDX + rows * PTR + 4;
   // The window covers cells from..to (inclusive), clipped to the array; an empty window (from > to) is not drawn.
   const win = p.window && n > 0 ? [clamp(p.window[0], 0, n - 1), clamp(p.window[1], 0, n - 1)] : undefined;
   const showWindow = !!win && p.window![0] <= p.window![1] && p.window![1] >= 0 && p.window![0] < n;
 
   return (
     <svg className="viz" width={width} height={height}>
-      <g transform={`translate(${leftPad * CW + 1}, 1)`}>
+      <DepArrowDef id={arrowId} />
+      <g transform={`translate(${leftPad * CW + 1}, ${ARC + 1})`}>
         {n === 0 && <text className="muted" x={CW / 2} y={CH / 2}>empty</text>}
         {p.items.map((x, i) => {
-          const changed = p.prev !== undefined && (i >= p.prev.length || p.prev[i] !== x);
+          const changed = changedIdx.includes(i);
           return (
-            <g key={changed ? `${i}-${p.stepKey}` : `${i}`} className={cls('cell', changed && 'changed', p.members?.has(i) && 'member', p.evicted?.has(i) && 'evicted')} transform={`translate(${i * CW}, 0)`}>
+            <g
+              key={changed ? `${i}-${p.stepKey}` : `${i}`}
+              className={cls('cell', changed && 'changed', read.has(i) && !changed && 'read', p.members?.has(i) && 'member', p.evicted?.has(i) && 'evicted')}
+              transform={`translate(${i * CW}, 0)`}
+            >
               <rect width={CW} height={CH} />
               <text x={CW / 2} y={CH / 2}>{fmtCell(x)}</text>
               <text className="idx" x={CW / 2} y={CH + 10}>{i}</text>
@@ -265,6 +281,12 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; stepKey: number; crashed: 
             style={{ transform: `translateX(${win[0] * CW}px)`, width: `${(win[1] - win[0] + 1) * CW}px` }}
           />
         )}
+        {sources.map((i) => {
+          const sx = i * CW + CW / 2;
+          const tx = target! * CW + CW / 2 + (i < target! ? -5 : 5);
+          const lift = Math.min(16, 8 + Math.abs(target! - i) * 2);
+          return <path key={`d${i}-${p.stepKey}`} className="dep" d={`M ${sx} 0 C ${sx} ${-lift} ${tx} ${-lift} ${tx} -1`} markerEnd={`url(#${CSS.escape(arrowId)})`} />;
+        })}
         {placed.map((ptr) => (
           <g key={ptr.name} className={cls('ptr slide', ptr.oob && 'oob', ptr.oob && p.crashed && 'error')} style={{ transform: `translate(${ptr.slot * CW + CW / 2}px, ${CH + IDX + ptr.level * PTR}px)` }}>
             <path d="M0,0 L-6,8 L6,8 Z" />
@@ -276,11 +298,22 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; stepKey: number; crashed: 
   );
 }
 
+/** Arrowhead for dependency arrows (one per SVG: ids must be unique in the page). */
+function DepArrowDef({ id }: { id: string }) {
+  return (
+    <defs>
+      <marker id={id} className="dep-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" />
+      </marker>
+    </defs>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Maps and sets: entries keyed by their key, diffed against the previous step
 // ---------------------------------------------------------------------------
 
-type Status = 'same' | 'added' | 'updated' | 'removed';
+type Status = 'same' | 'added' | 'updated' | 'removed' | 'missing';
 interface Entry {
   id: string;
   key: Json;
@@ -331,30 +364,46 @@ function diffEntries(cur: { key: Json; value?: Json }[], prev: { key: Json; valu
   return out;
 }
 
+/** Keys looked up since the previous step: present ones are marked read, absent ones become "not found" rows. */
+function withLookups(entries: Entry[], reads: Json[], ordered: boolean): { entries: Entry[]; read: Set<string> } {
+  const read = new Set(reads.map((r) => JSON.stringify(r)));
+  const present = new Set(entries.filter((e) => e.status !== 'removed').map((e) => JSON.stringify(e.key)));
+  const out = [...entries];
+  for (const key of new Set(reads.map((r) => JSON.stringify(r)))) {
+    if (present.has(key)) continue;
+    const k = JSON.parse(key) as Json;
+    const missing: Entry = { id: `missing:${key}`, key: k, status: 'missing' };
+    const at = out.findIndex((e) => compareKeys(e.key, k) > 0);
+    if (ordered || at >= 0) out.splice(at < 0 ? out.length : at, 0, missing);
+    else out.push(missing);
+  }
+  return { entries: out, read };
+}
+
 const mapEntries = (m: MapJson) => m.$map.filter((e): e is [Json, Json] => Array.isArray(e) && e.length === 2).map(([key, value]) => ({ key, value }));
 const setEntries = (s: SetJson) => s.$set.filter((x) => x !== '…').map((key) => ({ key }));
 
 const RH = 30; // row height
 
-function MapView(p: { value: MapJson; prev?: MapJson; stepKey: number }) {
+function MapView(p: { value: MapJson; prev?: MapJson; reads: Json[]; stepKey: number }) {
   const fmtCell = useCellFormat();
-  const entries = diffEntries(mapEntries(p.value), p.prev && mapEntries(p.prev), !!p.value.unordered);
+  const { entries, read } = withLookups(diffEntries(mapEntries(p.value), p.prev && mapEntries(p.prev), !!p.value.unordered), p.reads, true);
   if (entries.length === 0) return <span className="scalar mono muted">{'{ }'} empty</span>;
   const keyW = Math.max(44, ...entries.map((e) => textWidth(shorten(fmtCell(e.key), 24))));
-  const valW = Math.max(44, ...entries.map((e) => textWidth(shorten(fmtCell(e.value ?? null)))));
+  const valW = Math.max(44, ...entries.map((e) => textWidth(e.status === 'missing' ? 'not found' : shorten(fmtCell(e.value ?? null)))));
   return (
     <svg className="viz map" width={keyW + valW + 2} height={entries.length * RH + 2}>
       {entries.map((e, i) => (
         <g key={e.id} className="slide" style={{ transform: `translate(1px, ${i * RH + 1}px)` }}>
-          <g key={e.status === 'same' ? 'same' : `${e.status}-${p.stepKey}`} className={cls('row', e.status)}>
-            <title>{`${fmt(e.key)} → ${fmt(e.value ?? null)}`}</title>
+          <g key={e.status === 'same' ? 'same' : `${e.status}-${p.stepKey}`} className={cls('row', e.status, read.has(JSON.stringify(e.key)) && 'read')}>
+            <title>{e.status === 'missing' ? `${fmt(e.key)}: looked up, not found` : `${fmt(e.key)} → ${fmt(e.value ?? null)}`}</title>
             <g className="key">
               <rect width={keyW} height={RH} />
               <text x={keyW / 2} y={RH / 2}>{shorten(fmtCell(e.key), 24)}</text>
             </g>
             <g className="val" transform={`translate(${keyW}, 0)`}>
               <rect width={valW} height={RH} />
-              <text x={valW / 2} y={RH / 2}>{shorten(fmtCell(e.value ?? null))}</text>
+              <text x={valW / 2} y={RH / 2}>{e.status === 'missing' ? 'not found' : shorten(fmtCell(e.value ?? null))}</text>
             </g>
           </g>
         </g>
@@ -363,9 +412,9 @@ function MapView(p: { value: MapJson; prev?: MapJson; stepKey: number }) {
   );
 }
 
-function SetView(p: { value: SetJson; prev?: SetJson; stepKey: number }) {
+function SetView(p: { value: SetJson; prev?: SetJson; reads: Json[]; stepKey: number }) {
   const fmtCell = useCellFormat();
-  const entries = diffEntries(setEntries(p.value), p.prev && setEntries(p.prev), !!p.value.unordered);
+  const { entries, read } = withLookups(diffEntries(setEntries(p.value), p.prev && setEntries(p.prev), !!p.value.unordered), p.reads, true);
   if (entries.length === 0) return <span className="scalar mono muted">{'{ }'} empty</span>;
   let x = 1;
   const placed = entries.map((e) => {
@@ -378,8 +427,8 @@ function SetView(p: { value: SetJson; prev?: SetJson; stepKey: number }) {
     <svg className="viz set" width={x + 1} height={CH + 2}>
       {placed.map((e) => (
         <g key={e.id} className="slide" style={{ transform: `translate(${e.x}px, 1px)` }}>
-          <g key={e.status === 'same' ? 'same' : `${e.status}-${p.stepKey}`} className={cls('row', e.status)}>
-            <title>{fmt(e.key)}</title>
+          <g key={e.status === 'same' ? 'same' : `${e.status}-${p.stepKey}`} className={cls('row', e.status, read.has(JSON.stringify(e.key)) && 'read')}>
+            <title>{e.status === 'missing' ? `${fmt(e.key)}: looked up, not found` : fmt(e.key)}</title>
             <rect width={e.w} height={CH} />
             <text x={e.w / 2} y={CH / 2}>{shorten(fmtCell(e.key), 24)}</text>
           </g>
@@ -414,8 +463,16 @@ const GH = 28; // grid row height
 const GLEFT = 24; // row-index labels
 const GTOP = 16; // column-index labels
 
-function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; stepKey: number; crashed: boolean }) {
+function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; reads?: Json[]; stepKey: number; crashed: boolean }) {
   const fmtCell = useCellFormat();
+  const arrowId = useId();
+  const changed: [number, number][] = [];
+  p.rows.forEach((row, r) => row.forEach((x, c) => p.prev !== undefined && p.prev[r]?.[c] !== x && changed.push([r, c])));
+  const readCells = (p.reads ?? []).filter((x): x is [number, number] => Array.isArray(x) && x.length === 2 && typeof x[0] === 'number' && typeof x[1] === 'number');
+  const read = new Set(readCells.map(([r, c]) => `${r},${c}`));
+  // dependency arrows: when one cell was written, arrows from the cells read to compute it (DP tables)
+  const target = changed.length === 1 ? changed[0] : undefined;
+  const sources = target ? [...read].map((k) => k.split(',').map(Number)).filter(([r, c]) => r >= 0 && c >= 0 && (r !== target[0] || c !== target[1])) : [];
   const nRows = p.rows.length;
   const nCols = Math.max(1, ...p.rows.map((r) => r.length));
   const cw = clamp(Math.max(...p.rows.flat().map((x) => textWidth(fmtCell(x)))), 30, 64);
@@ -435,6 +492,7 @@ function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; s
 
   return (
     <svg className="viz grid" width={width} height={height}>
+      <DepArrowDef id={arrowId} />
       <g transform={`translate(${GLEFT + padLeft * cw + 1}, ${GTOP + padTop * GH + 1})`}>
         {Array.from({ length: nCols }, (_, c) => (
           <text key={`h${c}`} className="idx" x={c * cw + cw / 2} y={-8 - padTop * GH}>{c}</text>
@@ -443,9 +501,13 @@ function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; s
           <g key={`r${r}`}>
             <text className="idx" x={-12 - padLeft * cw} y={r * GH + GH / 2}>{r}</text>
             {row.map((x, c) => {
-              const changed = p.prev !== undefined && p.prev[r]?.[c] !== x;
+              const isChanged = p.prev !== undefined && p.prev[r]?.[c] !== x;
               return (
-                <g key={changed ? `${c}-${p.stepKey}` : `${c}`} className={cls('cell', changed && 'changed', x === true && 'truthy')} transform={`translate(${c * cw}, ${r * GH})`}>
+                <g
+                  key={isChanged ? `${c}-${p.stepKey}` : `${c}`}
+                  className={cls('cell', isChanged && 'changed', !isChanged && read.has(`${r},${c}`) && 'read', x === true && 'truthy')}
+                  transform={`translate(${c * cw}, ${r * GH})`}
+                >
                   <rect width={cw} height={GH} />
                   <text x={cw / 2} y={GH / 2}>{fmtCell(x)}</text>
                 </g>
@@ -453,6 +515,27 @@ function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; s
             })}
           </g>
         ))}
+        {target &&
+          sources.map(([r, c]) => {
+            const [tr, tc] = target;
+            const sx = c * cw + cw / 2;
+            const sy = r * GH + GH / 2;
+            const ex = tc * cw + cw / 2;
+            const ey = tr * GH + GH / 2;
+            const len = Math.hypot(ex - sx, ey - sy) || 1;
+            const stop = Math.min(cw, GH) / 2 - 2; // end at the target cell's edge
+            return (
+              <line
+                key={`d${r},${c}-${p.stepKey}`}
+                className="dep"
+                x1={sx}
+                y1={sy}
+                x2={ex - ((ex - sx) / len) * stop}
+                y2={ey - ((ey - sy) / len) * stop}
+                markerEnd={`url(#${CSS.escape(arrowId)})`}
+              />
+            );
+          })}
         {placed.map((cur) => (
           <g key={cur.name} className={cls('cursor slide', cur.oob && 'oob', cur.oob && p.crashed && 'error')} style={{ transform: `translate(${cur.c * cw}px, ${cur.r * GH}px)` }}>
             <rect width={cw} height={GH} rx={3} />
@@ -979,6 +1062,8 @@ interface CallNode {
   args: { name: string; text: string }[];
   ret?: Json;
   returned: boolean; // recorded a return value
+  accessed: Set<string>; // variables it read while it was the innermost call
+  memoHit?: boolean; // returned right away after reading a memo / dp / cache table
 }
 
 export interface CallTree {
@@ -1011,7 +1096,7 @@ export function buildCallTree(steps: TraceStep[], hints: VizHints): CallTree {
           // e.g. a lambda recursing through captured state: show the backtracking path(s) instead
           args = step.stack.flatMap((g) => g.vars.filter((v) => hints.kinds[v.n] === 'path')).map((v) => ({ name: v.n, text: argText(v.v, step.heap) }));
         }
-        n = { id: f.id, fn: f.fn, parent, children: [], first: i, last: i, args, returned: false };
+        n = { id: f.id, fn: f.fn, parent, children: [], first: i, last: i, args, returned: false, accessed: new Set() };
         nodes.set(f.id, n);
         if (parent !== undefined && nodes.has(parent)) nodes.get(parent)!.children.push(f.id);
         else roots.push(f.id);
@@ -1020,6 +1105,7 @@ export function buildCallTree(steps: TraceStep[], hints: VizHints): CallTree {
       n.last = i;
     });
     const inner = step.stack.at(-1)?.id;
+    if (inner !== undefined) for (const [name] of step.acc ?? []) nodes.get(inner)?.accessed.add(name);
     if ('ret' in step && inner !== undefined && nodes.has(inner)) {
       nodes.get(inner)!.ret = step.ret;
       nodes.get(inner)!.returned = true;
@@ -1038,6 +1124,9 @@ export function buildCallTree(steps: TraceStep[], hints: VizHints): CallTree {
     return keep.get(id)!;
   };
   for (const id of [...nodes.keys()]) if (!kept(id)) nodes.delete(id);
+  for (const n of nodes.values()) {
+    n.memoHit = n.returned && n.children.length === 0 && n.last - n.first <= 3 && [...n.accessed].some((a) => /memo|dp|cache/i.test(a));
+  }
   for (const n of nodes.values()) n.children = n.children.filter((c) => nodes.has(c));
   roots.splice(0, roots.length, ...roots.filter((r) => nodes.has(r)));
 
@@ -1129,7 +1218,7 @@ export function RecursionTreeView(p: { tree: CallTree; step: TraceStep; stepKey:
             <g
               key={n.id}
               ref={n.id === current ? ref : undefined}
-              className={cls('rnode', path.has(n.id) && 'on-path', n.id === current && 'current', done && 'done', pruned && 'pruned', n.first === p.stepKey && 'added')}
+              className={cls('rnode', path.has(n.id) && 'on-path', n.id === current && 'current', done && 'done', pruned && 'pruned', n.memoHit && 'memo', n.first === p.stepKey && 'added')}
               transform={`translate(${cx(n) - w / 2}, ${py(n)})`}
             >
               <title>{`${n.fn}(${n.args.map((a) => `${a.name}=${a.text}`).join(', ')})${n.returned ? ` → ${fmt(n.ret ?? null)}` : ''}`}</title>
@@ -1138,6 +1227,7 @@ export function RecursionTreeView(p: { tree: CallTree; step: TraceStep; stepKey:
               {showRet && (
                 <text className="ret" x={w / 2} y={RT_H + 12}>
                   ↩ {shorten(fmtCell(n.ret ?? null), 18)}
+                  {n.memoHit ? ' · memo hit' : ''}
                 </text>
               )}
             </g>
