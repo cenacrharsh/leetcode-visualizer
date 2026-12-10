@@ -86,6 +86,16 @@ An index outside the array (like `i == n` when a loop ends) is drawn grey and da
 
 **Settings:** `leetcodeViz.stepCap` (default 10000) and `leetcodeViz.timeoutMs` (default 5000).
 
+### Ask Claude (optional, your own API key)
+
+The footer has an **Ask Claude** box: ask about your code or the step you're on ("why does `hi` never move?"). The answer streams in. Claude acts as a **tutor**: it explains with your line numbers and variable values, and **never writes code for you**. Any code in a reply is removed before it reaches the panel and replaced by a "code hidden" note.
+
+1. Get an Anthropic API key at platform.claude.com → API keys.
+2. Command Palette → **"LeetCode Visualizer: Set Anthropic API Key"** (or the **Set API key** button in the panel). The key is stored in your OS keychain (VS Code SecretStorage), never in settings or files, and the panel never sees it. **"Remove Anthropic API Key"** deletes it.
+3. Ask. Under each answer: the estimated cost, tokens used, and the model.
+
+Settings: `leetcodeViz.ai.model` (Claude Opus 5.5 by default; Sonnet 5.5, Haiku 5.5 or Fable 5.2) and `leetcodeViz.ai.maxTokens` (cap per request, thinking included; default 8000, at most $0.16 on Opus 5.5). Requests are billed to your key.
+
 ## Development
 
 | Command | What it does |
@@ -93,6 +103,7 @@ An index outside the array (like `i == n` when a loop ends) is drawn grey and da
 | `npm run build` / `npm run watch` | Build `dist/` (extension, webview, CLI) |
 | `npm run typecheck` | TypeScript check |
 | `npm run try` | Run every `samples/*.cpp` through the full pipeline and check the results |
+| `npm run guard-check` | Feed planted replies with code through the spoiler guard (whole, char by char, random chunks) |
 | `node dist/try.js --dump samples/07-binary-search.cpp` then open `dev/preview.html?autorun&step=5&speed=off` | Preview the panel in a browser with a recorded run (`speed=off` for screenshots) |
 
 Each sample's header comments say what to expect (`// input:` and `// expected:` once per test case, `// expect-error: runtime`, …).
@@ -107,3 +118,4 @@ pasted code ──tree-sitter──▶ instrumented code (+ generated main) ─�
 - `cpp/viz.hpp` keeps the live call stack and writes one JSON line per step (flushed, so a crash keeps everything up to the crash). C++17 has no reflection, so the instrumenter also adds a `viz_fields()` method to each of your structs (on the closing brace's line) that lists its fields for printing.
 - `src/runner.ts` compiles with `-std=c++17` and libc++ hardening (out-of-bounds `[]` becomes a clear error), runs with a step cap and a timeout, and reads the trace.
 - `webview/index.tsx` is the React + SVG panel.
+- `src/ai.ts` talks to Claude with the official `@anthropic-ai/sdk` (key from SecretStorage, streamed replies, cost per request); `src/spoilerGuard.ts` filters code out of the stream before it reaches the panel.

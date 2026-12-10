@@ -1,8 +1,12 @@
 import * as vscode from 'vscode';
+import { ask, cancel, clearApiKey, hasCredentials, modelSetting, setApiKey } from './ai';
 import { runSolution } from './runner';
 import type { ToExtension, ToWebview } from './types';
 
 let panel: vscode.WebviewPanel | undefined;
+
+const post = (m: ToWebview) => panel?.webview.postMessage(m);
+const postAiStatus = async (secrets: vscode.SecretStorage) => post({ type: 'aiStatus', hasKey: await hasCredentials(secrets), model: modelSetting() });
 
 export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
@@ -17,12 +21,30 @@ export function activate(context: vscode.ExtensionContext) {
       panel.onDidDispose(() => (panel = undefined), null, context.subscriptions);
       panel.webview.onDidReceiveMessage((msg: ToExtension) => onMessage(msg, context), null, context.subscriptions);
     }),
+    vscode.commands.registerCommand('leetcodeViz.setApiKey', async () => {
+      await setApiKey(context.secrets);
+      await postAiStatus(context.secrets);
+    }),
+    vscode.commands.registerCommand('leetcodeViz.clearApiKey', async () => {
+      await clearApiKey(context.secrets);
+      await postAiStatus(context.secrets);
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('leetcodeViz.ai') && postAiStatus(context.secrets)),
   );
 }
 
 async function onMessage(msg: ToExtension, context: vscode.ExtensionContext) {
-  if (msg.type !== 'run' || !panel) return;
-  const post = (m: ToWebview) => panel?.webview.postMessage(m);
+  if (!panel) return;
+  switch (msg.type) {
+    case 'aiStatus':
+      return postAiStatus(context.secrets);
+    case 'aiSetKey':
+      return vscode.commands.executeCommand('leetcodeViz.setApiKey');
+    case 'aiCancel':
+      return cancel(msg.id);
+    case 'aiAsk':
+      return ask(msg, context.secrets, post);
+  }
   post({ type: 'running' });
   const config = vscode.workspace.getConfiguration('leetcodeViz');
   const result = await runSolution(msg.code, msg.input, {

@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–11 built: the whole visualization track (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 and [§23](#23-phase-11-status-2026-12-10) for Phase 11.
+> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11 and [§24](#24-ai-0-status-2026-12-10) for AI-0.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -495,7 +495,7 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 ### Open
 | # | Gap | From | Status / plan |
 |---|---|---|---|
-| G1 | No AI features yet (narrator, error explainer, Find my bug, edge cases) | Plan | 🟡 AI track §9.2 (AI-0 → AI-3) |
+| G1 | No AI features yet beyond a free-form "Ask Claude" box (narrator, error explainer, Find my bug, edge cases) | Plan | 🟡 AI track §9.2 (AI-1 → AI-3); AI-0 plumbing done |
 | G2 | `switch` bodies with declarations, `goto`, and macros are only lightly instrumented | POC | 🔴 open |
 | G3 | Answers accepted "in any order" (Group Anagrams with `unordered_map`, Subsets, Permutations) can show ❌ for a correct answer, because the comparison is exact | P2 | 🔴 open: needs an "any order" toggle or per-problem comparison |
 | G6 | `pair` is shown as two plain cells | P2 | 🔴 open (small) |
@@ -545,6 +545,11 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G54 | Struct nodes that don't form a tree (a node with two incoming links) get a force layout recomputed every step, so nodes can jump while stepping | P11 | 🔴 open: lay out once per case, like graphs |
 | G55 | Tries built on index arrays (`int trie[N][26]`, `vector<array<int, 26>>`) are drawn as grids, not as a trie | P11 | 🔴 open |
 | G56 | List view: `random` arcs and pointer labels share the space above a row and can overlap; after flattening a multilevel list, the `next` arrows between rows get busy (positions stay fixed for the run) | P11 | 🔴 open (small) |
+| G57 | The spoiler guard is a heuristic: a whole statement inside an inline `code` span in a sentence, a statement without its `;`, or code described in words ("set best to the max of best and cur") gets through. Fenced blocks and statement lines are caught | AI-0 | 🔴 open: tighten with the AI-2 eval set (planted-code cases) |
+| G58 | "Ask Claude" sees only the code, the test input and the current line: no variable values, no trace, no earlier questions (each question starts fresh) | AI-0 | 🟡 AI-1 (trace slicer + narrator) |
+| G59 | The cost shown is an estimate from list prices for the four models in the setting; a reply served by a refusal fallback is billed at the fallback model's rates. There's no running total or monthly budget | AI-0 | 🔴 open |
+| G60 | Credentials: a key saved with the command, or `ANTHROPIC_API_KEY` in VS Code's environment. An `ant auth login` profile isn't used | AI-0 | 🔴 open (small) |
+| G61 | The default model (Claude Opus 5.5) was picked without the cost/quality eval §8 planned; nothing has been measured yet | AI-0 | 🟡 AI-2 (buggy-solution eval set) |
 
 ### Resolved
 | # | Gap | From | Fixed in |
@@ -697,6 +702,34 @@ Every limitation found so far, in one place, so nothing depends on chat history.
   All 71 samples pass, and the panel was checked in headless Chrome, including a dark-blue theme with Courier New.
 - **Starter example:** Implement Trie (two cases: LeetCode's `apple`/`app`, and a branching `cat`/`car`/`dog`).
 - **Backlog:** G20 resolved (R22), plus R23–R26. New gaps G47–G56.
+
+## 24. AI-0 status (2026-12-10)
+
+**Built:** the Claude plumbing (§9.2 AI-0).
+
+- **Key:** the command "LeetCode Visualizer: Set Anthropic API Key" asks for the key (hidden input) and stores it in VS Code's SecretStorage (the OS keychain); "Remove Anthropic API Key" deletes it. The webview only ever learns *whether* a key is set. An `ANTHROPIC_API_KEY` in VS Code's environment also works.
+- **Settings:**
+  - `leetcodeViz.ai.model`: Claude Opus 5.5 (default), Sonnet 5.5, Haiku 5.5 or Fable 5.2, with prices in the dropdown.
+  - `leetcodeViz.ai.maxTokens`: the per-request cap, thinking included. The default is 8000, at most $0.16 with Opus 5.5.
+- **Client** (`src/ai.ts`, official `@anthropic-ai/sdk` 1.19): one streamed request per question.
+  - **Refusal fallbacks:** server-side fallbacks are on (`fallbacks: "default"`), so a request a safety classifier declines is re-run on a fallback model in the same call.
+  - **Thinking:** adaptive, the model's default.
+  - **Errors:** each failure gets a plain message (rejected key, model not allowed or not found, rate limit, overload, billing, no connection). A rejected key offers "Set API key" again.
+- **Panel:** an "Ask Claude" box in the footer, collapsed by default.
+  - It sends the question with the code (line-numbered), the current test input and the current line.
+  - The reply streams in, with "Claude is thinking…" until the first text arrives, and a Stop button.
+  - After the reply comes a line with the estimated cost, tokens in and out, the model, how many code blocks were hidden, and why it stopped (the token cap, a refusal, or stopped).
+- **Spoiler guard** (`src/spoilerGuard.ts`): every reply streams through it in the extension host, so code never reaches the panel.
+  - **What it removes:** fenced blocks, plus lines that are C++ statements. Each run of removed lines becomes one "code hidden" note.
+  - **Prose streams live.** A line whose start looks like code is held until it ends, then judged as a whole.
+  - **The tutor prompt** also tells Claude never to write code and to refer to the student's own lines instead.
+- **Checks:** `npm run guard-check` feeds 7 planted replies through the guard whole, one character at a time, and in random chunks. It covers fenced, unfenced, unterminated, calls and member calls, prose with values that must survive, and markdown. All pass. `dev/preview.html?…&ask=…` streams a canned reply to check the panel without an API call; screenshots were taken in a dark-blue theme with and without a key.
+- **Done-when (§9.2):**
+  - "The key never shows up in settings or the webview": done by design.
+  - "The spoiler guard removes a planted code block": `npm run guard-check`.
+  - "A streamed reply works": verified by Harsh with a real key. Running the model costs money, so it wasn't called during development.
+- **Starter example:** unchanged (Implement Trie). AI-0 adds no view.
+- **Backlog:** G1 narrowed. New gaps G57–G61.
 
 ## Q&A notes
 

@@ -4,6 +4,7 @@ import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, T
 import { buildCallTree, cls, clamp, firstVisits, fmtCell, frameSummary, hasListNodes, hasTreeNodes, HeapContext, layoutLists, ListView, pointerVars, RecursionTreeView, SegInfoContext, segTreeInfo, TreeView, ValueView } from './renderers';
 import { buildGraph, GraphView } from './graph';
 import { hasStructNodes, StructNodesView, structTitle } from './structures';
+import { HIDDEN_MARKER } from '../src/spoilerGuard';
 import './style.css';
 
 interface Saved {
@@ -258,8 +259,145 @@ function App() {
           </div>
         )}
         <Output run={run} current={current} expected={exp[caseIdx]} />
+        <AiPanel code={code} input={current?.input ?? input} line={step?.line} />
       </footer>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Ask Claude (AI-0): the key stays in the extension; this panel only sees whether one is set, and the reply
+// text that passed the spoiler guard.
+// ---------------------------------------------------------------------------
+
+interface AiReply {
+  id: number;
+  question: string;
+  text: string;
+  done?: Extract<ToWebview, { type: 'aiDone' }>;
+  error?: string;
+  needsKey?: boolean;
+}
+
+function AiPanel(p: { code: string; input?: string; line?: number }) {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<{ hasKey: boolean; model: string }>();
+  const [question, setQuestion] = useState('');
+  const [reply, setReply] = useState<AiReply>();
+  const busy = !!reply && !reply.done && !reply.error;
+
+  useEffect(() => {
+    const onMessage = (e: MessageEvent<ToWebview>) => {
+      const m = e.data;
+      if (m.type === 'aiStatus') setStatus({ hasKey: m.hasKey, model: m.model });
+      else if (m.type === 'aiDelta') setReply((r) => (r?.id === m.id ? { ...r, text: r.text + m.text } : r));
+      else if (m.type === 'aiDone') setReply((r) => (r?.id === m.id ? { ...r, done: m } : r));
+      else if (m.type === 'aiError') setReply((r) => (r?.id === m.id ? { ...r, error: m.message, needsKey: m.needsKey } : r));
+    };
+    window.addEventListener('message', onMessage);
+    vscode.postMessage({ type: 'aiStatus' });
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  const send = () => {
+    const id = Date.now();
+    setReply({ id, question, text: '' });
+    vscode.postMessage({ type: 'aiAsk', id, question, code: p.code, input: p.input, line: p.line });
+  };
+  const setKey = () => vscode.postMessage({ type: 'aiSetKey' });
+  const d = reply?.done;
+
+  return (
+    <div className="ai">
+      <div className="ai-head">
+        <button className="ai-toggle" onClick={() => setOpen((o) => !o)}>
+          {open ? '▾' : '▸'} Ask Claude
+        </button>
+        {status && <span className="muted small mono">{status.model}</span>}
+        {status && !status.hasKey && (
+          <button className="small" onClick={setKey}>
+            Set API key
+          </button>
+        )}
+      </div>
+      {open && (
+        <>
+          {status && !status.hasKey && (
+            <div className="muted small">
+              Claude runs on your own Anthropic API key. It's kept in your OS keychain, never in settings or in this panel. Each request is capped (setting <span className="mono">leetcodeViz.ai.maxTokens</span>).
+            </div>
+          )}
+          <form
+            className="ai-ask"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (question.trim() && !busy) send();
+            }}
+          >
+            <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask about your code or this step, e.g. why does hi never move?" />
+            <button className="primary" type="submit" disabled={!question.trim() || busy}>
+              Ask
+            </button>
+            {busy && (
+              <button type="button" onClick={() => vscode.postMessage({ type: 'aiCancel', id: reply!.id })}>
+                Stop
+              </button>
+            )}
+          </form>
+          {reply && (
+            <div className="ai-reply">
+              {reply.text ? <ReplyText text={reply.text} /> : busy && <span className="muted">Claude is thinking…</span>}
+              {reply.error && (
+                <div className="error-box">
+                  <strong>Claude:</strong> {reply.error}{' '}
+                  {reply.needsKey && (
+                    <button className="small" onClick={setKey}>
+                      Set API key
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {d && (
+            <div className="muted small mono">
+              {[
+                d.cost !== undefined && `≈ $${d.cost.toFixed(4)}`,
+                d.inputTokens !== undefined && `${d.inputTokens.toLocaleString()} tokens in / ${d.outputTokens?.toLocaleString()} out`,
+                d.model,
+                d.hidden > 0 && `${d.hidden} code block${d.hidden > 1 ? 's' : ''} hidden`,
+                d.stop,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Reply text with `code` spans and **bold**; the spoiler guard's marker is styled as a note. */
+function ReplyText({ text }: { text: string }) {
+  const inline = (s: string) =>
+    s.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, i) =>
+      part.length > 2 && part.startsWith('`') && part.endsWith('`') ? (
+        <code key={i}>{part.slice(1, -1)}</code>
+      ) : part.length > 4 && part.startsWith('**') && part.endsWith('**') ? (
+        <strong key={i}>{part.slice(2, -2)}</strong>
+      ) : (
+        part
+      ),
+    );
+  return (
+    <>
+      {text.split('\n').map((line, i) => (
+        <div key={i} className={cls(line === HIDDEN_MARKER && 'ai-hidden')}>
+          {line ? inline(line) : ' '}
+        </div>
+      ))}
+    </>
   );
 }
 

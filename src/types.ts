@@ -77,5 +77,25 @@ export interface RunResult {
   hints: VizHints;
 }
 
-export type ToExtension = { type: 'run'; code: string; input: string };
-export type ToWebview = { type: 'runResult'; result: RunResult } | { type: 'running' };
+/** A question for Claude, with what the panel shows right now (the code, the test case, the current line). */
+export interface AiAsk {
+  id: number;
+  question: string;
+  code: string;
+  input?: string;
+  line?: number;
+}
+
+export type ToExtension =
+  | { type: 'run'; code: string; input: string }
+  | ({ type: 'aiAsk' } & AiAsk)
+  | { type: 'aiCancel'; id: number }
+  | { type: 'aiSetKey' }
+  | { type: 'aiStatus' };
+export type ToWebview =
+  | { type: 'runResult'; result: RunResult }
+  | { type: 'running' }
+  | { type: 'aiStatus'; hasKey: boolean; model: string } // never the key itself
+  | { type: 'aiDelta'; id: number; text: string } // reply text that passed the spoiler guard
+  | { type: 'aiDone'; id: number; model: string; inputTokens?: number; outputTokens?: number; cost?: number; stop?: string; hidden: number }
+  | { type: 'aiError'; id: number; message: string; needsKey?: boolean };

@@ -3,6 +3,7 @@
   Preview the webview in a normal browser, without VS Code.
   1. npm run build && node dist/try.js --dump samples/07-binary-search.cpp   (writes dist/preview-data.js)
   2. open dev/preview.html                       (or dev/preview.html?autorun&step=5&speed=off)
+     &ask=why…  opens "Ask Claude" with a canned streamed reply (no API call); &nokey shows the no-key state
 -->
 <html lang="en">
 <head>
@@ -21,11 +22,22 @@
   <script src="../dist/preview-data.js"></script>
   <script>
     const data = window.PREVIEW_DATA;
+    const params = new URLSearchParams(location.search);
     window.acquireVsCodeApi = () => ({
       getState: () => ({ code: data.code, input: data.input, expected: data.expected }),
       setState() {},
       postMessage(m) {
         if (m.type === 'run') setTimeout(() => window.postMessage({ type: 'runResult', result: data.result }, '*'), 50);
+        // Ask Claude: no API here, a canned reply (as it arrives after the spoiler guard) streamed in chunks
+        if (m.type === 'aiStatus') window.postMessage({ type: 'aiStatus', hasKey: !params.has('nokey'), model: 'claude-opus-5-5' }, '*');
+        if (m.type === 'aiAsk') {
+          const reply = 'On line 34, `node` moves to `children[c - \'a\']`, and for "app" every letter exists, so `walk` returns the second `p` node.\n' +
+            '‹code hidden: the tutor explains, you write the code›\n' +
+            'At this step `isEnd` on that node is still **false**: only the `e` node was marked by `insert("apple")`.';
+          const chunks = reply.match(/[\s\S]{1,12}/g);
+          chunks.forEach((text, i) => setTimeout(() => window.postMessage({ type: 'aiDelta', id: m.id, text }, '*'), 20 * (i + 1)));
+          setTimeout(() => window.postMessage({ type: 'aiDone', id: m.id, model: 'claude-opus-5-5', inputTokens: 912, outputTokens: 386, cost: 0.011368, hidden: 1 }, '*'), 20 * (chunks.length + 2));
+        }
       },
     });
   </script>
@@ -34,7 +46,6 @@
   <div id="root"></div>
   <script src="../dist/webview.js"></script>
   <script>
-    const params = new URLSearchParams(location.search);
     // ?speed=off: no animations, so headless screenshots show each step's final state
     // (after React's first render, which is asynchronous)
     if (params.get('speed')) {
@@ -43,6 +54,19 @@
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, params.get('speed'));
         select.dispatchEvent(new Event('change', { bubbles: true }));
       }, 20);
+    }
+    // ?ask=question: open "Ask Claude" and ask it (canned reply), ?nokey: as if no API key is set
+    if (params.has('ask') || params.has('nokey')) {
+      setTimeout(() => {
+        document.querySelector('button.ai-toggle').click();
+        setTimeout(() => {
+          const input = document.querySelector('.ai-ask input');
+          if (!input || !params.get('ask')) return;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, params.get('ask'));
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          setTimeout(() => document.querySelector('.ai-ask button[type=submit]').click(), 20);
+        }, 30);
+      }, 400);
     }
     if (params.has('autorun')) {
       setTimeout(() => document.querySelector('button.run').click(), 50);

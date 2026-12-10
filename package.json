@@ -19,6 +19,14 @@
       {
         "command": "leetcodeViz.open",
         "title": "LeetCode Visualizer: Open"
+      },
+      {
+        "command": "leetcodeViz.setApiKey",
+        "title": "LeetCode Visualizer: Set Anthropic API Key"
+      },
+      {
+        "command": "leetcodeViz.clearApiKey",
+        "title": "LeetCode Visualizer: Remove Anthropic API Key"
       }
     ],
     "configuration": {
@@ -35,6 +43,30 @@
           "default": 5000,
           "minimum": 500,
           "description": "Maximum run time of the compiled solution, in milliseconds."
+        },
+        "leetcodeViz.ai.model": {
+          "type": "string",
+          "default": "claude-opus-5-5",
+          "enum": [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2"
+          ],
+          "enumDescriptions": [
+            "Claude Opus 5.5: the default. $4 / $20 per million input / output tokens.",
+            "Claude Sonnet 5.5: faster and cheaper. $2 / $10 per million tokens.",
+            "Claude Haiku 5.5: fastest and cheapest. $0.10 / $0.50 per million tokens.",
+            "Claude Fable 5.2: the most capable, and the most expensive. $8 / $40 per million tokens."
+          ],
+          "description": "The Claude model the AI features use (billed to your own Anthropic API key)."
+        },
+        "leetcodeViz.ai.maxTokens": {
+          "type": "number",
+          "default": 8000,
+          "minimum": 1000,
+          "maximum": 64000,
+          "description": "Cap on the tokens Claude may write per request (its thinking included), so one request can't cost much: 8000 tokens is at most $0.16 with Claude Opus 5.5. A reply that hits the cap is cut off."
         }
       }
     }
@@ -43,7 +75,8 @@
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc -p .",
-    "try": "node esbuild.mjs && node dist/try.js"
+    "try": "node esbuild.mjs && node dist/try.js",
+    "guard-check": "node esbuild.mjs && node dist/guard-check.js"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
@@ -54,6 +87,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tree-sitter-cpp": "^0.23.4",

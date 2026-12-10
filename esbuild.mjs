@@ -16,6 +16,7 @@ const node = { bundle: true, platform: 'node', format: 'cjs', target: 'node18', 
 const configs = [
   { ...node, entryPoints: ['src/extension.ts'], outfile: 'dist/extension.js' },
   { ...node, entryPoints: ['scripts/try.ts'], outfile: 'dist/try.js' },
+  { ...node, entryPoints: ['scripts/guard-check.ts'], outfile: 'dist/guard-check.js' },
   {
     bundle: true,
     platform: 'browser',

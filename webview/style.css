@@ -264,6 +264,16 @@ svg.viz .cell.evicted rect { stroke: var(--error); stroke-width: 2; stroke-dasha
 @keyframes lift-out { from { opacity: 1; transform: none; } to { opacity: 0.3; transform: translateY(-10px); } }
 @keyframes shift-x { from { transform: translateX(var(--shift)); } to { transform: none; } }
 
+/* ---------- Ask Claude ---------- */
+.ai { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--border); padding-top: 6px; }
+.ai-head { display: flex; align-items: center; gap: 8px; }
+button.ai-toggle { background: none; padding: 0; font-weight: 600; }
+button.small { padding: 1px 8px; font-size: 11px; }
+.ai-ask { display: flex; gap: 6px; }
+.ai-ask input { flex: 1; }
+.ai-reply { max-height: 28vh; overflow: auto; line-height: 1.45; }
+.ai-reply code { font-family: var(--vscode-editor-font-family, monospace); background: var(--cell-bg); padding: 0 4px; border-radius: 3px; }
+.ai-hidden { color: var(--muted); font-style: italic; }
 /* ---------- test cases / controls / output ---------- */
 .cases { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 button.case.selected { border-color: var(--accent); background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
