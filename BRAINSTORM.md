@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–9 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8 and [§21](#21-phase-9-status-2026-12-09) for Phase 9.
+> Status: **Phases 0–10 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8 and [§21](#21-phase-9-status-2026-12-09) for Phase 9 and [§22](#22-phase-10-status-2026-12-09) for Phase 10.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -511,7 +511,7 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G17 | Merge-style problems: arrows between rows cross and get busy | P5 | 🔴 open: smarter row ordering |
 | G18 | Nodes that are static/global, or live inside a container (`vector<ListNode> pool`), aren't followed (the readable-pointer check only accepts stack + heap-block starts) | P5 | 🔴 open |
 | G19 | LeetCode's `pos` for cycles works with `name = value` input only, not one-value-per-line | P5 | 🔴 open (small) |
-| G20 | `Node` with `random`/`child`/`neighbors` pointers isn't drawn | P5 | 🟡 Phase 10 (graphs) / Phase 11 (custom structs) |
+| G20 | `Node` with `random` / `child` pointers (Copy List with Random Pointer, Flatten a Multilevel List) isn't drawn (`neighbors` graphs are, since P10) | P5 | 🟡 Phase 11 (custom structs) |
 | G21 | Tree layout uses in-order spacing (wide trees get wide), not Reingold–Tilford | P6 | 🔴 open (fine at LeetCode sizes) |
 | G22 | "Visited" tree nodes = those the innermost call pointed at, so iterative traversals with an explicit stack show only what their pointer variables touched | P6 | 🔴 open |
 | G23 | A tree built bottom-up (Build Tree from Preorder/Inorder) shows as separate small trees until linked | P6 | 🔴 open |
@@ -531,6 +531,11 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G39 | Comparators (two-argument single-`return` lambdas, `operator()` of structs) aren't traced at all, so a bug inside a comparator can't be stepped through | P9 | 🔴 open: a toggle / `// @viz trace` to include them |
 | G40 | Heaps built by hand on a vector (`make_heap` / `push_heap` / `pop_heap`) are drawn as plain arrays | P9 | 🔴 open |
 | G41 | The heap tree is drawn up to 63 elements; bigger heaps show the array only | P9 | 🔴 open (fine at LeetCode sizes) |
+| G42 | Graph detection relies on variable names (`adj`, `graph`, `g`, `edges`, `prerequisites`, `times`, `isConnected`, `matrix`, …) plus value shape; a graph in a differently named variable isn't drawn | P10 | 🔴 open: `// @viz graph(x)` override |
+| G43 | Graph state is guessed by names too: visited (`visited` / `seen` / `state` / `color`…), badges (`dist` / `indegree` / `parent`…), current (`node` / `u` / `cur` / `course`…), neighbor (`v` / `next` / `nei`…); other names aren't picked up | P10 | 🔴 open: overrides |
+| G44 | Frontier pairs are read as `(dist, node)` in a heap and `(node, …)` in a queue / stack; other layouts mark the wrong element | P10 | 🔴 open |
+| G45 | Graph layout is computed once from the fullest version of the graph; very large graphs (60+ nodes) get cramped | P10 | 🔴 open (fine at LeetCode sizes) |
+| G46 | Out-of-bounds grid cursor labels (`nr,nc=0,-1`) overlap neighbouring cells | P10 | 🔴 open (small) |
 
 ### Resolved
 | # | Gap | From | Fixed in |
@@ -553,6 +558,9 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | R16 | `priority_queue` was drawn as its flat heap array (was G13) | P4 | ✅ P9: tree + array view with sift animation |
 | R17 | Arrays/grids holding node pointers were outlined as "changed" on every step (pointer cells are objects; compared by identity) | P9 | ✅ P9: cells compared by value |
 | R18 | Comparator lambdas / `operator()` produced a step and a frame for every comparison during `sort` / heap operations | P0 | ✅ P9: comparators not traced (see G39) |
+| R19 | Graphs weren't drawn at all, including `Node*` with `neighbors` (part of G20) | P5 | ✅ P10: graph section for adjacency lists / matrices / edge lists / `Node*` graphs |
+| R20 | `T x(name);` (e.g. `vector<vector<int>> adj(numCourses);`) was never watched: C++'s "most vexing parse" makes it look like a function declaration. Present since P0 | P0 | ✅ P10: a local "declaration" whose parameters are bare names is treated as a construction |
+| R21 | Returned node pointers showed as addresses (`→@ec00`) in the recursion tree and as raw JSON in the `↩ returns` badge | P7 | ✅ P10: resolved to the node's value through the heap |
 
 ## 19. Phase 7 status (2026-12-08)
 
@@ -600,6 +608,35 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 - **Acceptance:** Kth Largest Element (min-heap with `greater<int>`), Top K Frequent Elements (heap of pairs), Merge k Sorted Lists (comparator struct + node pointers), Last Stone Weight (max-heap), plus Merge Intervals (sort with a comparator lambda). All 58 samples pass, and the panel was checked in headless Chrome with a dark-blue theme.
 - **Starter example:** Last Stone Weight.
 - **Backlog:** G13 resolved (R16), plus R17 and R18. New gaps G38–G41.
+
+## 22. Phase 10 status (2026-12-09)
+
+**Built:** graphs.
+
+- **Detection** (in the webview, from the traced values; new module `webview/graph.tsx`):
+  - an adjacency list (`vector<vector<int>>`, weighted `vector<vector<pair<int,int>>>`, or `unordered_map<int, vector<int>>`) in a variable named like `adj` / `graph` / `g` / `neighbors`
+  - an adjacency matrix (square, 0/1) named like `isConnected` / `matrix`
+  - an edge list (rows of 2 or 3) named like `edges` / `prerequisites` / `times` / `connections`
+  - **`Node*` graphs** (structs with `val` + `neighbors`) through the heap model
+
+  Priority: adjacency list > matrix > edge list. The graph is read from the step where that variable had the most edges. Undirected graphs (every edge has its reverse) are drawn without arrows. An unused node 0 in a 1-indexed graph is dropped.
+- **Layout:** deterministic force-directed (Fruchterman–Reingold from a circle), once per test case, so nodes never move while stepping.
+- **Per-step state:**
+  - **current node:** `node` / `u` / `cur` / `course` / `city` …, or the node parameter of a recursive DFS
+  - **neighbor:** `v` / `next` / `nei` …, with the edge from the current node highlighted
+  - **frontier:** nodes in any queue / stack / deque / heap; pairs read as `(dist, node)` in heaps and `(node, …)` otherwise
+  - **visited:** `visited` / `seen` arrays and sets; `state` / `color` arrays as in-progress vs done; for `Node*` graphs, the keys of a map like Clone Graph's `copies`
+  - **badges:** up to two node-indexed arrays like `dist` / `indegree` / `parent`, with `∞` for `INT_MAX`
+
+  A legend line says which variable drives what.
+- **Grid BFS:** cells currently in a queue / stack of `(row, col)` pairs get a frontier ring (Rotting Oranges).
+- **Runtime / harness:** graph nodes in the heap model; `Node` is defined only when the code uses it without defining it (`VIZ_DEFINE_GRAPH_NODE`); a `Node*` parameter is built from `adjList` (1-indexed values; LeetCode's `adjList =` label is accepted for a parameter named `node`); a returned `Node*` prints LeetCode's adjacency list.
+- **Fixes:**
+  - R20: `T x(name);` was never watched ("most vexing parse"), since P0.
+  - R21: returned node pointers now show the node's value in the recursion tree and the `↩ returns` badge.
+- **Acceptance:** Course Schedule (Kahn's BFS), Number of Provinces (matrix + DFS), Clone Graph (`Node*` + memo map), Network Delay Time (weighted adjacency + Dijkstra), Rotting Oranges (grid BFS). All 63 samples pass, and the panel was checked in headless Chrome with a dark-blue theme.
+- **Starter example:** Course Schedule.
+- **Backlog:** R19–R21 added; G20 narrowed to `random` / `child` pointers (Phase 11). New gaps G42–G46.
 ---
 
 ## Q&A notes

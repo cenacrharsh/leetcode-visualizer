@@ -12,7 +12,7 @@ export const ptrAddr = (x: Json | undefined) => (isPtr(x) && !x.bad ? x.$ptr : u
 
 const fmt = (x: Json): string =>
   typeof x === 'string' ? JSON.stringify(x) : isPtr(x) ? `→@${x.$ptr.slice(-4)}` : typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x);
-const fmtCell = (x: Json, heap?: Record<string, HeapNode>): string => {
+export const fmtCell = (x: Json, heap?: Record<string, HeapNode>): string => {
   if (isPtr(x) && heap?.[x.$ptr]) return `→${fmtCell(heap[x.$ptr].val)}`; // a node pointer in a container: its value
   return typeof x === 'string' ? (x === ' ' ? '␣' : x) : fmt(x);
 };
@@ -27,7 +27,7 @@ const useCellFormat = () => {
 /** Width of `s` in the editor font the SVG text uses (fonts differ per theme/user, so measure instead of guessing). */
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 let editorFont: string | undefined;
-function measure(s: string, px: number): number {
+export function measure(s: string, px: number): number {
   measureCtx ??= document.createElement('canvas').getContext('2d');
   if (!measureCtx) return s.length * px * 0.62;
   editorFont ??= getComputedStyle(document.body).getPropertyValue('--vscode-editor-font-family').trim() || 'monospace';
@@ -55,8 +55,8 @@ interface SetJson {
 const sameCell = (a: Json | undefined, b: Json | undefined) => a === b || (typeof a === 'object' && a !== null && JSON.stringify(a) === JSON.stringify(b));
 
 const isObj = (v: Json | undefined): v is { [k: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isMap = (v: Json | undefined): v is MapJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$map);
-const isSet = (v: Json | undefined): v is SetJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$set);
+export const isMap = (v: Json | undefined): v is MapJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$map);
+export const isSet = (v: Json | undefined): v is SetJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$set);
 const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object' || isPtr(x));
 /** vector<string> board (N-Queens, Word Search): 2+ strings of the same length 2+, drawn as a character grid. */
 const isStringGrid = (v: Json | undefined): v is string[] =>
@@ -127,10 +127,10 @@ export function ValueView(p: {
   if (isStringGrid(v.v)) {
     const rows = v.v.map((r) => [...r]);
     const before = isStringGrid(prev?.v) ? prev.v.map((r) => [...r]) : undefined;
-    return <GridView rows={rows} prev={before} cursors={cursorPositions(v.n, p.frame, p.hints)} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <GridView rows={rows} prev={before} cursors={cursorPositions(v.n, p.frame, p.hints)} frontier={gridFrontier(p.frame, rows.length, rows[0]?.length ?? 0)} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   if (isGrid(v.v)) {
-    return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
+    return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} frontier={gridFrontier(p.frame, v.v.length, Math.max(...v.v.map((r) => r.length)))} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   const marks = arrayMarks(v.n, p.frame, p.prevFrame, p.hints);
   if (isCells(v.v)) {
@@ -449,6 +449,22 @@ interface GridCursor {
   col: number;
 }
 
+/** Grid BFS (Rotting Oranges, islands): cells currently in a queue / stack of (row, col) pairs in this frame. */
+function gridFrontier(frame: TraceFrame, rows: number, cols: number): Set<string> {
+  const out = new Set<string>();
+  for (const v of frame.vars) {
+    const x = v.v;
+    if (typeof x !== 'object' || x === null || Array.isArray(x)) continue;
+    const items = (['$queue', '$stack', '$deque'] as const).map((t) => x[t]).find(Array.isArray) as Json[] | undefined;
+    for (const item of items ?? []) {
+      if (Array.isArray(item) && item.length === 2 && typeof item[0] === 'number' && typeof item[1] === 'number' && item[0] >= 0 && item[0] < rows && item[1] >= 0 && item[1] < cols) {
+        out.add(`${item[0]},${item[1]}`);
+      }
+    }
+  }
+  return out;
+}
+
 /** `grid[r][c]` index pairs (see inferHints) whose variables are integers in this frame. */
 function cursorPositions(grid: string, frame: TraceFrame, hints: VizHints): GridCursor[] {
   const out: GridCursor[] = [];
@@ -464,7 +480,7 @@ const GH = 28; // grid row height
 const GLEFT = 24; // row-index labels
 const GTOP = 16; // column-index labels
 
-function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; reads?: Json[]; stepKey: number; crashed: boolean }) {
+function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; frontier?: Set<string>; reads?: Json[]; stepKey: number; crashed: boolean }) {
   const fmtCell = useCellFormat();
   const arrowId = useId();
   const changed: [number, number][] = [];
@@ -506,7 +522,7 @@ function GridView(p: { rows: Cell[][]; prev?: Cell[][]; cursors: GridCursor[]; r
               return (
                 <g
                   key={isChanged ? `${c}-${p.stepKey}` : `${c}`}
-                  className={cls('cell', isChanged && 'changed', !isChanged && read.has(`${r},${c}`) && 'read', x === true && 'truthy')}
+                  className={cls('cell', isChanged && 'changed', !isChanged && read.has(`${r},${c}`) && 'read', p.frontier?.has(`${r},${c}`) && 'frontier', x === true && 'truthy')}
                   transform={`translate(${c * cw}, ${r * GH})`}
                 >
                   <rect width={cw} height={GH} />
@@ -705,19 +721,23 @@ export interface ListLayout {
 
 export const isTreeNode = (n: HeapNode) => 'left' in n || 'right' in n;
 export const isListNode = (n: HeapNode) => 'next' in n;
+export const isGraphNode = (n: HeapNode) => 'neighbors' in n;
 
 /** Whether a pointer variable belongs to the list view or the tree view (null pointers: by their type). */
-function ptrKind(v: TraceVar, heap: Record<string, HeapNode> | undefined): 'list' | 'tree' {
+type PtrKind = 'list' | 'tree' | 'graph';
+
+function ptrKind(v: TraceVar, heap: Record<string, HeapNode> | undefined): PtrKind {
   const node = heap?.[ptrAddr(v.v) ?? ''];
-  if (node) return isTreeNode(node) ? 'tree' : 'list';
+  if (node) return isGraphNode(node) ? 'graph' : isTreeNode(node) ? 'tree' : 'list';
   if (/tree/i.test(v.t)) return 'tree';
   if (/list/i.test(v.t)) return 'list';
+  if (/^Node\s*\*/.test(v.t)) return 'graph';
   const nodes = Object.values(heap ?? {});
   return nodes.some(isTreeNode) && !nodes.some(isListNode) ? 'tree' : 'list';
 }
 
 /** Node pointers of a frame (variables holding a node pointer, or null if declared as a pointer), optionally of one kind. */
-export const pointerVars = (frame: TraceFrame | undefined, kind?: 'list' | 'tree', heap?: Record<string, HeapNode>) =>
+export const pointerVars = (frame: TraceFrame | undefined, kind?: PtrKind, heap?: Record<string, HeapNode>) =>
   (frame?.vars ?? []).filter(
     (v, i, all) =>
       (isPtr(v.v) || (v.v === null && v.t.includes('*'))) && all.findLastIndex((x) => x.n === v.n) === i && (!kind || ptrKind(v, heap) === kind),
@@ -1062,6 +1082,7 @@ interface CallNode {
   last: number; // last step it is on the stack
   args: { name: string; text: string }[];
   ret?: Json;
+  retText?: string; // the return value as shown (a node pointer as its value)
   returned: boolean; // recorded a return value
   accessed: Set<string>; // variables it read while it was the innermost call
   memoHit?: boolean; // returned right away after reading a memo / dp / cache table
@@ -1109,6 +1130,7 @@ export function buildCallTree(steps: TraceStep[], hints: VizHints): CallTree {
     if (inner !== undefined) for (const [name] of step.acc ?? []) nodes.get(inner)?.accessed.add(name);
     if ('ret' in step && inner !== undefined && nodes.has(inner)) {
       nodes.get(inner)!.ret = step.ret;
+      nodes.get(inner)!.retText = fmtCell(step.ret ?? null, step.heap);
       nodes.get(inner)!.returned = true;
     }
   });
@@ -1227,7 +1249,7 @@ export function RecursionTreeView(p: { tree: CallTree; step: TraceStep; stepKey:
               <text x={w / 2} y={RT_H / 2}>{label.get(n.id)}</text>
               {showRet && (
                 <text className="ret" x={w / 2} y={RT_H + 12}>
-                  ↩ {shorten(fmtCell(n.ret ?? null), 18)}
+                  ↩ {shorten(n.retText ?? fmtCell(n.ret ?? null), 18)}
                   {n.memoHit ? ' · memo hit' : ''}
                 </text>
               )}

@@ -81,6 +81,19 @@ function declaredNames(d: Node | null): string[] {
   }
 }
 
+/**
+ * C++'s "most vexing parse": inside a function, `vector<vector<int>> adj(numCourses);` parses as a function
+ * declaration. When every "parameter" is just a bare name (no type keyword, no declarator), it constructs an object.
+ */
+function isConstruction(d: Node | null): boolean {
+  if (d?.type !== 'function_declarator') return false;
+  const params = d.childForFieldName('parameters')?.namedChildren.filter((c) => c && c.type !== 'comment') ?? [];
+  return (
+    params.length > 0 &&
+    params.every((p) => p?.type === 'parameter_declaration' && !p.childForFieldName('declarator') && ['type_identifier', 'identifier'].includes(p.childForFieldName('type')?.type ?? ''))
+  );
+}
+
 /** `*`, `&`, `[]` decorations a declarator adds to its base type. */
 function declaratorSuffix(d: Node | null): string {
   if (!d) return '';
@@ -126,6 +139,10 @@ class Instrumenter {
     let out = '';
     for (const d of declarators) {
       if (d?.childForFieldName('value')?.type === 'lambda_expression') continue; // a lambda has no useful value to show
+      if (isConstruction(d)) {
+        out += this.watch(d!.childForFieldName('declarator')!.text, base); // `T x(n);`
+        continue;
+      }
       for (const name of declaredNames(d)) out += this.watch(name, base + declaratorSuffix(d));
     }
     return out;
@@ -316,6 +333,7 @@ export interface Param {
 
 const isListParam = (p: Param) => p.pointer && p.type === 'ListNode';
 const isTreeParam = (p: Param) => p.pointer && p.type === 'TreeNode';
+const isGraphParam = (p: Param) => p.pointer && p.type === 'Node';
 
 /** LeetCode's cycle problems give `pos = k` (the node the tail links back to) next to the list. */
 const withPos = (params: Param[]): Param[] =>
@@ -524,7 +542,7 @@ function treeInit(v: Json, what: string): string {
 
 /** main(): runs test case `argv[1]` (one process per case, so each gets its own trace). */
 function harness(method: MethodInfo, cases: TestCase[]): string {
-  const ptr = method.params.find((p) => p.pointer && !isListParam(p) && !isTreeParam(p));
+  const ptr = method.params.find((p) => p.pointer && !isListParam(p) && !isTreeParam(p) && !isGraphParam(p));
   if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet.`);
   const call = `viz_sol.${method.name}(${method.params.map((_, i) => `viz_a${i}`).join(', ')})`;
   const lines: string[] = [];
@@ -559,6 +577,18 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
       '}',
     );
   }
+  if (method.params.some(isGraphParam)) {
+    // Clone Graph's adjList [[2,4],[1,3],...]: node i+1's neighbors (1-indexed values); returns node 1
+    lines.push(
+      'static Node* viz_graph(const std::vector<std::vector<int>>& adj) {',
+      '  if (adj.empty()) return nullptr;',
+      '  std::vector<Node*> nodes;',
+      '  for (size_t i = 0; i < adj.size(); i++) nodes.push_back(new Node((int)i + 1));',
+      '  for (size_t i = 0; i < adj.size(); i++) for (int v : adj[i]) if (v >= 1 && v <= (int)adj.size()) nodes[i]->neighbors.push_back(nodes[v - 1]);',
+      '  return nodes[0];',
+      '}',
+    );
+  }
   lines.push('int main(int argc, char** argv) {', '  viz::begin();', '  switch (argc > 1 ? std::atoi(argv[1]) : 0) {');
   cases.forEach((c, k) => {
     lines.push(`  case ${k}: {`);
@@ -574,6 +604,8 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
         } else if (isTreeParam(p) && typeof c.args[i] === 'number' && firstTree >= 0) {
           lines.push(`    TreeNode* viz_a${i} = viz_find(viz_a${firstTree}, ${c.args[i]});`);
           nodeRefs = true;
+        } else if (isGraphParam(p)) {
+          lines.push(`    Node* viz_a${i} = viz_graph(${toCpp(c.args[i], 'vector<vector<int>>', p.name)});`);
         } else if (isTreeParam(p)) {
           lines.push(`    TreeNode* viz_a${i} = viz_tree(${treeInit(c.args[i], p.name)});`);
           if (firstTree < 0) firstTree = i;
@@ -728,7 +760,10 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   let cases: TestCase[];
   if (solution) {
     const method = findSolutionMethod(solution);
-    cases = parseCases(input, withPos(method.params));
+    const graphParam = method.params.find(isGraphParam);
+    // LeetCode labels Clone Graph's input `adjList = …`, but the parameter is usually `node`
+    const text = graphParam ? input.replace(/(^|[\n,])\s*adjList\s*=/g, `$1${graphParam.name} =`) : input;
+    cases = parseCases(text, withPos(method.params));
     main = harness(method, cases);
   } else {
     if (classes.size === 0) throw new UserError('parse', 'Could not find `class Solution` (or a design-problem class) in the pasted code.');
@@ -751,6 +786,8 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   instrumentAccesses(ins.rw, root);
 
   const defines = [];
+  const usesNode = root.descendantsOfType('type_identifier').some((t) => t?.text === 'Node');
+  if (usesNode && !classes.has('Node')) defines.push('VIZ_DEFINE_GRAPH_NODE');
   if (classes.has('ListNode')) defines.push('VIZ_USER_LISTNODE');
   if (classes.has('TreeNode')) defines.push('VIZ_USER_TREENODE');
 

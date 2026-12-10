@@ -183,6 +183,28 @@ svg.heap .moving { animation: heap-move calc(var(--dur) * 2) ease-in-out; }
 svg.heap .moving rect { stroke: var(--accent); }
 @keyframes heap-move { from { transform: translate(var(--dx), var(--dy)); } to { transform: none; } }
 
+/* graphs */
+svg.graph .gedge line { stroke: var(--muted); stroke-width: 1.5; }
+svg.graph marker path { fill: var(--muted); }
+svg.graph .gedge.hot line { stroke: var(--accent); stroke-width: 3; }
+svg.graph .gedge .weight { fill: var(--vscode-editorWarning-foreground, #cca700); font-size: 11px; font-weight: 700; }
+svg.graph .gnode circle { fill: var(--cell-bg); stroke: var(--muted); stroke-width: 1.5; }
+svg.graph .gnode text { font-weight: 700; }
+svg.graph .gnode .badge { font-size: 10px; font-weight: 400; fill: var(--vscode-editorWarning-foreground, #cca700); }
+svg.graph .gnode .glabel { fill: var(--accent); font-size: 11px; text-anchor: start; }
+svg.graph .gnode.visited circle, svg.graph .gnode.done circle { fill: var(--member); }
+svg.graph .gnode.active circle { fill: var(--flash); }
+svg.graph .gnode.frontier circle { stroke: var(--ok); stroke-width: 3; stroke-dasharray: 4 3; }
+svg.graph .gnode.neighbor circle { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 2 2; }
+svg.graph .gnode.current circle { stroke: var(--accent); stroke-width: 4; stroke-dasharray: none; }
+.graph-legend { margin-bottom: 4px; }
+.graph-key .key { padding: 0 6px; border-radius: 8px; border: 2px solid var(--muted); }
+.graph-key .key.current { border-color: var(--accent); }
+.graph-key .key.neighbor { border: 2px dashed var(--accent); }
+.graph-key .key.frontier { border: 2px dashed var(--ok); }
+.graph-key .key.visited { background: var(--member); }
+svg.grid .cell.frontier rect { stroke: var(--ok); stroke-width: 2.5; stroke-dasharray: 4 3; }
+
 /* monotonic stack: array indexes currently on the stack, and the ones just popped */
 svg.viz .cell.member rect { fill: var(--member); }
 svg.viz .cell.evicted rect { stroke: var(--error); stroke-width: 2; stroke-dasharray: 4 3; }

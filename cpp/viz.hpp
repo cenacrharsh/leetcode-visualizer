@@ -81,7 +81,10 @@ template <class T, class = void> struct IsTreeNode : std::false_type {};
 template <class T>
 struct IsTreeNode<T, std::void_t<decltype(std::declval<T&>().val), decltype(std::declval<T&>().left), decltype(std::declval<T&>().right)>>
     : std::true_type {};
-template <class T> constexpr bool kIsNode = IsListNode<T>::value || IsTreeNode<T>::value;
+template <class T, class = void> struct IsGraphNode : std::false_type {};  // val + neighbors (Clone Graph's Node)
+template <class T>
+struct IsGraphNode<T, std::void_t<decltype(std::declval<T&>().val), decltype(std::declval<T&>().neighbors)>> : std::true_type {};
+template <class T> constexpr bool kIsNode = IsListNode<T>::value || IsTreeNode<T>::value || IsGraphNode<T>::value;
 template <class P> constexpr bool kNodePtr = std::is_pointer_v<P> && kIsNode<std::remove_cv_t<std::remove_pointer_t<P>>>;
 
 struct HeapRef {
@@ -109,6 +112,7 @@ template <class N> void printNode(FILE* f, const void* p) {
     fputs(",\"left\":", f); ser(f, n->left);
     fputs(",\"right\":", f); ser(f, n->right);
   }
+  if constexpr (IsGraphNode<N>::value) { fputs(",\"neighbors\":", f); ser(f, n->neighbors); }
   fputc('}', f);
 }
 
@@ -371,6 +375,27 @@ template <class T> void serResult(FILE* f, const T& v) {
       if (order[i]) ser(f, order[i]->val); else fputs("null", f);
     }
     fputc(']', f);
+  } else if constexpr (kNodePtr<D> && IsGraphNode<std::remove_cv_t<std::remove_pointer_t<D>>>::value) {
+    // LeetCode's graph output: the neighbor values of every reachable node, ordered by node value
+    std::vector<D> nodes;
+    if (v && readable(v)) nodes.push_back(v);
+    for (size_t i = 0; i < nodes.size() && nodes.size() < 1000; ++i) {
+      for (auto nb : nodes[i]->neighbors) {
+        if (nb && readable(nb) && std::find(nodes.begin(), nodes.end(), nb) == nodes.end()) nodes.push_back(nb);
+      }
+    }
+    std::sort(nodes.begin(), nodes.end(), [](D a, D b) { return a->val < b->val; });
+    fputc('[', f);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+      if (i) fputc(',', f);
+      fputc('[', f);
+      for (size_t j = 0; j < nodes[i]->neighbors.size(); ++j) {
+        if (j) fputc(',', f);
+        ser(f, nodes[i]->neighbors[j] ? nodes[i]->neighbors[j]->val : 0);
+      }
+      fputc(']', f);
+    }
+    fputc(']', f);
   } else if constexpr (kNodePtr<D>) {
     fputc('[', f);
     std::vector<const void*> seen;
@@ -434,6 +459,18 @@ struct TreeNode {
   TreeNode() : val(0), left(nullptr), right(nullptr) {}
   TreeNode(int x) : val(x), left(nullptr), right(nullptr) {}
   TreeNode(int x, TreeNode* left, TreeNode* right) : val(x), left(left), right(right) {}
+};
+#endif
+
+// Clone Graph's Node, only when the pasted code uses `Node` without defining it (the name is too common to always add).
+#ifdef VIZ_DEFINE_GRAPH_NODE
+class Node {
+ public:
+  int val;
+  std::vector<Node*> neighbors;
+  Node() : val(0) {}
+  Node(int v) : val(v) {}
+  Node(int v, std::vector<Node*> nb) : val(v), neighbors(nb) {}
 };
 #endif
 
