@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { ask, cancel, clearApiKey, hasCredentials, modelSetting, setApiKey } from './ai';
+import { cancel, clearApiKey, handleAiRequest, hasCredentials, modelSetting, rememberRun, setApiKey } from './ai';
 import { runSolution } from './runner';
 import type { ToExtension, ToWebview } from './types';
 
@@ -42,8 +42,8 @@ async function onMessage(msg: ToExtension, context: vscode.ExtensionContext) {
       return vscode.commands.executeCommand('leetcodeViz.setApiKey');
     case 'aiCancel':
       return cancel(msg.id);
-    case 'aiAsk':
-      return ask(msg, context.secrets, post);
+    case 'aiRequest':
+      return handleAiRequest(msg.id, msg.req, context.secrets, post);
   }
   post({ type: 'running' });
   const config = vscode.workspace.getConfiguration('leetcodeViz');
@@ -53,6 +53,7 @@ async function onMessage(msg: ToExtension, context: vscode.ExtensionContext) {
     stepCap: config.get<number>('stepCap', 10000),
     timeoutMs: config.get<number>('timeoutMs', 5000),
   }).catch((e) => ({ cases: [], hints: { pointers: {}, cursors: {}, windows: {}, kinds: {}, stores: {} }, error: { kind: 'internal' as const, message: String(e) } }));
+  rememberRun(msg.code, result);
   post({ type: 'runResult', result });
 }
 

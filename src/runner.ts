@@ -82,7 +82,7 @@ export async function runSolution(code: string, input: string, opts: RunOptions)
     for (let k = 0; k < prepared.cases.length; k++) {
       cases.push(await runCase(exe, k, prepared.cases[k].text, path.join(dir, `trace-${k}.jsonl`), opts));
     }
-    return { cases, hints: prepared.hints };
+    return { cases, hints: prepared.hints, loops: prepared.loops };
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

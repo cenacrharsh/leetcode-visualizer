@@ -3,7 +3,7 @@
 // trace line numbers match the user's pasted code.
 import * as path from 'path';
 import { Language, Node, Parser } from 'web-tree-sitter';
-import type { Json, VizHints } from './types';
+import type { Json, LoopInfo, VizHints } from './types';
 
 let parserPromise: Promise<Parser> | undefined;
 
@@ -833,6 +833,7 @@ export interface Prepared {
   defines: string[];
   cases: TestCase[];
   hints: VizHints;
+  loops: LoopInfo[];
 }
 
 export async function prepare(code: string, input: string, wasmDir: string): Promise<Prepared> {
@@ -883,8 +884,14 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
 
   const source = ['#include "viz.hpp"', '#line 1 "solution.cpp"', ins.rw.apply(code), '#line 1 "harness.cpp"', main, ''].join('\n');
   const hints = inferHints(root, code);
+  const loops = root.descendantsOfType(['for_statement', 'for_range_loop', 'while_statement', 'do_statement']).flatMap((l): LoopInfo[] => {
+    if (!l) return [];
+    // steps are recorded on the loop's first line, except do-while: on its condition (see Instrumenter.statement)
+    const cond = l.type === 'do_statement' ? l.childForFieldName('condition') : null;
+    return [{ header: (cond ?? l).startPosition.row + 1, start: l.startPosition.row + 1, end: l.endPosition.row + 1 }];
+  });
   tree.delete();
-  return { source, defines, cases, hints };
+  return { source, defines, cases, hints, loops };
 }
 
 const COMPARISON = new Set(['<', '<=', '>', '>=', '==', '!=']);

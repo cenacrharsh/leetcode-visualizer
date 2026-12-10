@@ -71,24 +71,35 @@ export interface VizHints {
   stores: Record<string, string[]>; // container -> arrays its elements are indexes into (`temps[st.top()]`)
 }
 
+/** A loop of the pasted code: `header` is the line its steps are recorded on (the condition line of a do-while). */
+export interface LoopInfo {
+  header: number;
+  start: number;
+  end: number;
+}
+
 export interface RunResult {
   cases: CaseResult[];
   error?: RunError; // parse / input / compile / internal: affects every case
   hints: VizHints;
+  loops?: LoopInfo[]; // for "narrate this loop iteration"
 }
 
-/** A question for Claude, with what the panel shows right now (the code, the test case, the current line). */
-export interface AiAsk {
-  id: number;
-  question: string;
-  code: string;
-  input?: string;
-  line?: number;
-}
+/** What a narration covers: the current step, the loop iteration it's in, or the call it's in. */
+export type Scope = 'step' | 'iteration' | 'call';
+
+/**
+ * An AI action. Steps are 0-based indexes into the case's steps; the extension builds the prompt from its last run.
+ * `expected` is that case's expected output, if the user gave one.
+ */
+export type AiRequest =
+  | { kind: 'ask'; question: string; code: string; input?: string; caseIdx?: number; step?: number; expected?: string }
+  | { kind: 'narrate'; scope: Scope; caseIdx: number; step: number; expected?: string }
+  | { kind: 'explain'; caseIdx: number; expected?: string };
 
 export type ToExtension =
   | { type: 'run'; code: string; input: string }
-  | ({ type: 'aiAsk' } & AiAsk)
+  | { type: 'aiRequest'; id: number; req: AiRequest }
   | { type: 'aiCancel'; id: number }
   | { type: 'aiSetKey' }
   | { type: 'aiStatus' };

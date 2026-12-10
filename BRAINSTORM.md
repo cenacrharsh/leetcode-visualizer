@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11 and [§24](#24-ai-0-status-2026-12-10) for AI-0.
+> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing) and AI-1 (narrator + error explainer)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0 and [§25](#25-ai-1-status-2026-12-10) for AI-1.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -135,7 +135,7 @@ Everything depends on a **trace**: a list of steps, each with the current line, 
 - ✅ **Expected vs actual:** several test cases, each marked ✅ or ❌.
 - 🔍 **Diff highlighting:** what changed between step N-1 and N.
 - 💥 **Crash forensics:** the last good step before a segfault, with ASan/UBSan reports mapped to the user's lines.
-- 📋 **Dry-run table** *(proposed, see §11)*: the classic paper dry run, with one row per step or loop iteration and one column per variable. It's the non-AI counterpart of the narrator.
+- 📋 **Dry-run table** ✅ *(built 2026-12-10, decision #25)*: the classic paper dry run, with one row per step or loop iteration and one column per variable. It's the non-AI counterpart of the narrator.
 
 ## 7. AI assistant (Claude, bring your own key)
 
@@ -351,15 +351,19 @@ Every phase ends with a **usable extension** and a fixed set of **acceptance pro
 | 22 | C++ standard | **C++17** | Covers LeetCode usage. Fewer instrumenter edge cases. | 2026-12-08 |
 | 23 | Step cap | **10,000 by default, adjustable**, with a truncation warning | Enough for example inputs, keeps the UI and AI context light | 2026-12-08 |
 | 24 | Webview stack | **React + SVG** | Familiar, easy to style, fine at LeetCode scale | 2026-12-08 |
+| 25 | Dry-run table (§11 Q1) | **Yes**: a "Dry-run table" view next to "Visual", rows per step or per loop pass, a column per variable | The non-AI paper dry run; cheap to build | 2026-12-10 |
+| 26 | Hidden-reference consent (§11 Q2) | **A one-time consent prompt** before AI-3 first runs AI-written code on the user's Mac | It's code the user didn't write, running locally | 2026-12-10 |
+| 27 | Find-my-bug accuracy target (§11 Q3) | **Start at 70%**: the Level 1 location hits the known bug line on 70% of the buggy eval set; raise it once there are real numbers | Harsh: "start with whatever you want" | 2026-12-10 |
+| 28 | Default animation speed (§11 Q4) | **Normal stays the default** (350ms); fast, slow and off are in the dropdown, and jumps already snap | Harsh left it to Claude; the current default works | 2026-12-10 |
 
 ## 11. Open questions ❓
 
 All the original open questions are answered (decisions #1–#24). New, smaller questions:
 
-1. ❓ **Dry-run table** (§6.4): add a non-AI table view, with one row per step or iteration and one column per variable, like a paper dry run? It fits the "dry run" goal and is cheap to build.
-2. ❓ **Hidden reference consent:** it runs AI-written code on your Mac. One-time consent prompt the first time, or no prompt at all?
-3. ❓ **Find my bug accuracy target** on the buggy eval set before we call AI-2 done (for example 70%? 80%?).
-4. ❓ **Animation speed default:** normal speed, or fast with a slow-motion toggle?
+1. ✅ **Dry-run table** (§6.4): yes, built (decision #25).
+2. ✅ **Hidden reference consent:** a one-time consent prompt (decision #26).
+3. ✅ **Find my bug accuracy target:** start at 70% (decision #27).
+4. ✅ **Animation speed default:** normal stays (decision #28).
 
 ## 12. POC status (2026-12-08)
 
@@ -495,7 +499,7 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 ### Open
 | # | Gap | From | Status / plan |
 |---|---|---|---|
-| G1 | No AI features yet beyond a free-form "Ask Claude" box (narrator, error explainer, Find my bug, edge cases) | Plan | 🟡 AI track §9.2 (AI-1 → AI-3); AI-0 plumbing done |
+| G1 | No "Find my bug", edge-case generator or hidden reference yet | Plan | 🟡 AI track §9.2 (AI-2, AI-3); AI-0 and AI-1 done |
 | G2 | `switch` bodies with declarations, `goto`, and macros are only lightly instrumented | POC | 🔴 open |
 | G3 | Answers accepted "in any order" (Group Anagrams with `unordered_map`, Subsets, Permutations) can show ❌ for a correct answer, because the comparison is exact | P2 | 🔴 open: needs an "any order" toggle or per-problem comparison |
 | G6 | `pair` is shown as two plain cells | P2 | 🔴 open (small) |
@@ -546,10 +550,15 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G55 | Tries built on index arrays (`int trie[N][26]`, `vector<array<int, 26>>`) are drawn as grids, not as a trie | P11 | 🔴 open |
 | G56 | List view: `random` arcs and pointer labels share the space above a row and can overlap; after flattening a multilevel list, the `next` arrows between rows get busy (positions stay fixed for the run) | P11 | 🔴 open (small) |
 | G57 | The spoiler guard is a heuristic: a whole statement inside an inline `code` span in a sentence, a statement without its `;`, or code described in words ("set best to the max of best and cur") gets through. Fenced blocks and statement lines are caught | AI-0 | 🔴 open: tighten with the AI-2 eval set (planted-code cases) |
-| G58 | "Ask Claude" sees only the code, the test input and the current line: no variable values, no trace, no earlier questions (each question starts fresh) | AI-0 | 🟡 AI-1 (trace slicer + narrator) |
+| G58 | "Ask Claude" has no memory: each question starts fresh, without the earlier questions and answers. (Since AI-1 it does see the run: the state at the current step and the 5 steps before it.) | AI-0 | 🔴 open |
 | G59 | The cost shown is an estimate from list prices for the four models in the setting; a reply served by a refusal fallback is billed at the fallback model's rates. There's no running total or monthly budget | AI-0 | 🔴 open |
 | G60 | Credentials: a key saved with the command, or `ANTHROPIC_API_KEY` in VS Code's environment. An `ant auth login` profile isn't used | AI-0 | 🔴 open (small) |
 | G61 | The default model (Claude Opus 5.5) was picked without the cost/quality eval §8 planned; nothing has been measured yet | AI-0 | 🟡 AI-2 (buggy-solution eval set) |
+| G62 | "This iteration" is the innermost loop around the current line, in the current call. A `for` loop's increment (`i++`) has no step of its own, so its change shows on the body's last step; a do-while's passes are split at its condition line | AI-1 | 🔴 open (small) |
+| G63 | Scopes over 80 steps are shortened in the middle (the first 45 and last 30 steps, plus each simple variable's values over the range). "This call" on a deep recursion loses the middle; there's no bisecting yet | AI-1 | 🟡 AI-2 (bisecting slicer) |
+| G64 | Every `[step N]` that exists in the case becomes a link; a narration citing a step outside its scope, or the wrong line, isn't flagged in the panel (only `npm run narrate-check -- --live` checks that) | AI-1 | 🔴 open |
+| G65 | Compile errors are explained from clang's text, cut at 6000 characters. Clang quotes the instrumented source, so `viz::` calls show up in it; the prompt tells Claude to ignore them | AI-1 | 🔴 open (small) |
+| G66 | Dry-run table: only the current call's own steps (a callee's steps aren't rows; switch to a step inside it to see its table). Arrays longer than 16, grids, maps and containers stay one shortened column (full value on hover); up to 400 rows around the current one are shown | Table | 🔴 open |
 
 ### Resolved
 | # | Gap | From | Fixed in |
@@ -730,6 +739,36 @@ Every limitation found so far, in one place, so nothing depends on chat history.
   - "A streamed reply works": verified by Harsh with a real key. Running the model costs money, so it wasn't called during development.
 - **Starter example:** unchanged (Implement Trie). AI-0 adds no view.
 - **Backlog:** G1 narrowed. New gaps G57–G61.
+
+## 25. AI-1 status (2026-12-10)
+
+**Built:** the dry-run narrator and the error explainer (§7.2 features 1 and 2), on the first version of the trace slicer (§7.3).
+
+- **Trace slicer** (`src/slicer.ts`, pure TypeScript: the extension builds prompts with it, the panel uses it to show scope ranges):
+  - **Scopes:**
+    - **this step**
+    - **this call:** every step while that call is on the stack, its own calls included.
+    - **this iteration:** from the header hit of the innermost loop around the current line to just before the next hit or the loop's exit, in the same call. Loop lines come from the parser (`RunResult.loops`).
+  - **Prompt:** the code with line numbers, the input, expected vs actual output, the call stack and every variable at the scope's first step, then **one log line per step**.
+  - **A log line** gives the step's line and what running it changed: `i: 1 → 2`, `dp[3]: 0 → 5`, `seen[11] = 2 (added)`, `node(3).next: node(4) → node(2)`. It also shows what the line read, with the values from before it ran (`nums[2] = 3`, `seen[7] (missing)`), plus calls (`calls dfs(r=1, c=0)`) and returns (`returns 3`).
+  - **Formatting:** containers are cut at 20 items with `…(+N more)`, pointers show the node they point to (`node(5)`, `TrieNode{isEnd: true}`), and `INT_MAX` / `INT_MIN` are spelled out.
+  - **Long scopes:** over 80 steps keep the first 45 and last 30, plus each simple variable's timeline (`i: 0 → 1 → … → 9`).
+  - **Phase 1 sizes:** the prompts are 600–900 tokens.
+- **Narrator:** "Narrate: this step / this iteration / this call" buttons next to "Ask Claude". Each button's tooltip shows its step range, and "this iteration" is disabled outside a loop. Claude narrates like a dry run on paper, one line per step or run of steps, starting with `[step N] line L:`, using only values from the trace. It ends with one sentence on what the scope did.
+- **Error explainer:** compile errors, crashes and timeouts get an "Explain with Claude" button.
+  - **Compile errors:** the prompt carries the clang output, with a note on the instrumentation and the harness.
+  - **Crashes and timeouts:** it carries the last 15 steps and the state at the last step.
+- **Step links:** every `[step N]` / `[steps N–M]` in a reply is a link that jumps to that step (and to its test case).
+- **Ask Claude** now gets the run too, when the panel shows one for the same code: the state at the current step and the 5 steps before it (G58 narrowed).
+- **Refactor:** `src/claude.ts` does one streamed request through the spoiler guard with no VS Code imports, so scripts can use it. `src/prompts.ts` holds the prompts. `src/ai.ts` is the VS Code glue and remembers the last run, so the panel only sends "case k, step n". The AI panel moved to `webview/ai.tsx`.
+- **Checks:** `npm run narrate-check` builds the narration prompts for the Phase 1 samples (reverse string, move zeroes, binary search, two sum II, container with most water) at a step inside a loop, for each scope, and prints their ranges and sizes. With `-- --live` (needs `ANTHROPIC_API_KEY`), it also asks Claude and checks every citation: each `[step N]` must be inside the scope, and `[step N] line L` must name the line step N really is on. The panel was checked in the browser preview with canned replies (narration with links, crash explanation).
+- **Done-when (§9.2):** "Narrations on the Phase 1 problems cite valid steps and lines and match the real trace": the citation check is `npm run narrate-check -- --live`. It bills the API, so Harsh runs it with his key. "Match the real trace" is ensured by the prompt carrying the exact values; the check covers step and line numbers.
+- **Starter example:** unchanged (Implement Trie).
+- **Backlog:** G1 and G58 narrowed. New gaps G62–G65.
+- **Also built: the dry-run table** (§6.4, decision #25), after Harsh answered the §11 questions (decisions #25–#28). A **Visual | Dry-run table** switch over the right pane.
+  - **Columns:** one per variable of the current call. Variables that never change across the rows move to one "unchanged" line. Short arrays (up to 16 cells) that change get a column per changing cell (`dp[3]`), and simple variables come first, as on paper.
+  - **Rows:** every step of the call, or one per pass of a loop (the state each time its header is reached). The default is passes of the loop around the current line.
+  - **Highlights:** values that changed since the row above are highlighted, the current row is marked and kept in view, and clicking a row jumps to its step. New gap G66.
 
 ## Q&A notes
 

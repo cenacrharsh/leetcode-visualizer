@@ -17,6 +17,7 @@ const configs = [
   { ...node, entryPoints: ['src/extension.ts'], outfile: 'dist/extension.js' },
   { ...node, entryPoints: ['scripts/try.ts'], outfile: 'dist/try.js' },
   { ...node, entryPoints: ['scripts/guard-check.ts'], outfile: 'dist/guard-check.js' },
+  { ...node, entryPoints: ['scripts/narrate-check.ts'], outfile: 'dist/narrate-check.js' },
   {
     bundle: true,
     platform: 'browser',

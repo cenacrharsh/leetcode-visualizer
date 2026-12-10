@@ -3,7 +3,8 @@
   Preview the webview in a normal browser, without VS Code.
   1. npm run build && node dist/try.js --dump samples/07-binary-search.cpp   (writes dist/preview-data.js)
   2. open dev/preview.html                       (or dev/preview.html?autorun&step=5&speed=off)
-     &ask=why…  opens "Ask Claude" with a canned streamed reply (no API call); &nokey shows the no-key state
+     &ask=why…  opens "Ask Claude" with a canned streamed reply (no API call); &nokey shows the no-key state;
+     &narrate=iteration / &explain click those buttons (canned replies with [step N] links); &table shows the dry-run table
 -->
 <html lang="en">
 <head>
@@ -30,10 +31,18 @@
         if (m.type === 'run') setTimeout(() => window.postMessage({ type: 'runResult', result: data.result }, '*'), 50);
         // Ask Claude: no API here, a canned reply (as it arrives after the spoiler guard) streamed in chunks
         if (m.type === 'aiStatus') window.postMessage({ type: 'aiStatus', hasKey: !params.has('nokey'), model: 'claude-opus-5-5' }, '*');
-        if (m.type === 'aiAsk') {
-          const reply = 'On line 34, `node` moves to `children[c - \'a\']`, and for "app" every letter exists, so `walk` returns the second `p` node.\n' +
-            '‹code hidden: the tutor explains, you write the code›\n' +
-            'At this step `isEnd` on that node is still **false**: only the `e` node was marked by `insert("apple")`.';
+        if (m.type === 'aiRequest') {
+          const steps = data.result.cases[m.req.caseIdx ?? 0]?.steps ?? [];
+          const at = (i) => `[step ${i + 1}] line ${steps[i]?.line}`;
+          const s = m.req.step ?? 0;
+          const reply =
+            m.req.kind === 'narrate'
+              ? `${at(s)}: the loop checks its condition again.\n${at(s + 1)}: \`mid\` is worked out from \`lo\` and \`hi\`.\n${at(s + 2)}: the value at \`mid\` is compared with \`target\`.\nThis iteration narrowed the search to one side of \`mid\`.`
+              : m.req.kind === 'explain'
+                ? `The run stopped at ${at(steps.length - 1)}: an index went one past the end of the array.\n‹code hidden: the tutor explains, you write the code›\nLook at the loop bound on that line: it lets the index reach the size of the array.`
+                : 'On line 34, `node` moves to `children[c - \'a\']`, and for "app" every letter exists, so `walk` returns the second `p` node.\n' +
+                  '‹code hidden: the tutor explains, you write the code›\n' +
+                  'At this step `isEnd` on that node is still **false**: only the `e` node was marked by `insert("apple")`.';
           const chunks = reply.match(/[\s\S]{1,12}/g);
           chunks.forEach((text, i) => setTimeout(() => window.postMessage({ type: 'aiDelta', id: m.id, text }, '*'), 20 * (i + 1)));
           setTimeout(() => window.postMessage({ type: 'aiDone', id: m.id, model: 'claude-opus-5-5', inputTokens: 912, outputTokens: 386, cost: 0.011368, hidden: 1 }, '*'), 20 * (chunks.length + 2));
@@ -54,6 +63,17 @@
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, params.get('speed'));
         select.dispatchEvent(new Event('change', { bubbles: true }));
       }, 20);
+    }
+    // ?table: switch the right pane to the dry-run table
+    if (params.has('table')) setTimeout(() => [...document.querySelectorAll('.view-tabs button')].find((b) => b.textContent.includes('table'))?.click(), 500);
+    // ?narrate=step|iteration|call: click that narrate button; ?explain: click "Explain with Claude" (canned replies)
+    if (params.has('narrate') || params.has('explain')) {
+      setTimeout(() => {
+        const button = params.has('explain')
+          ? document.querySelector('button.explain')
+          : [...document.querySelectorAll('.ai-narrate button')].find((b) => b.textContent.includes(params.get('narrate')));
+        button?.click();
+      }, 600);
     }
     // ?ask=question: open "Ask Claude" and ask it (canned reply), ?nokey: as if no API key is set
     if (params.has('ask') || params.has('nokey')) {

@@ -4,7 +4,8 @@ import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, T
 import { buildCallTree, cls, clamp, firstVisits, fmtCell, frameSummary, hasListNodes, hasTreeNodes, HeapContext, layoutLists, ListView, pointerVars, RecursionTreeView, SegInfoContext, segTreeInfo, TreeView, ValueView } from './renderers';
 import { buildGraph, GraphView } from './graph';
 import { hasStructNodes, StructNodesView, structTitle } from './structures';
-import { HIDDEN_MARKER } from '../src/spoilerGuard';
+import { AiPanel, useAi } from './ai';
+import { DryRunTable } from './table';
 import './style.css';
 
 interface Saved {
@@ -19,6 +20,7 @@ interface VsCodeApi {
 }
 declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
+const postToExtension = (m: ToExtension) => vscode.postMessage(m);
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
 // Phase 11: a custom struct (TrieNode) drawn as a trie: letters on the links, end-of-word nodes ringed, `node` walking down.
@@ -108,6 +110,8 @@ function App() {
   const [speed, setSpeed] = useState<Speed>('normal');
   const [pinned, setPinned] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
+  const ai = useAi(postToExtension);
+  const [view, setView] = useState<'visual' | 'table'>('visual');
 
   useEffect(() => {
     vscode.setState({ code, input, expected });
@@ -187,6 +191,17 @@ function App() {
   const atEnd = idx === total - 1 || total === 0;
   const errorLine = run?.error?.line ?? (atEnd ? current?.error?.line : undefined);
   const startRun = () => vscode.postMessage({ type: 'run', code, input });
+  // a [step N] link in Claude's reply
+  const jumpTo = (k: number, s: number) => {
+    setCaseIdx(k);
+    setIdx(s);
+    setJumped(true);
+    setPlaying(false);
+    setEditing(false);
+  };
+  const viewing = run && current && total > 0 && !editing ? { caseIdx, step: idx, steps: current.steps, loops: run.loops, expected: exp[caseIdx] } : undefined;
+  const error = run?.error ?? current?.error;
+  const canExplain = !!error && ['compile', 'runtime', 'timeout'].includes(error.kind);
 
   return (
     <div className="app" style={{ ['--dur' as string]: `${jumped ? 0 : TRANSITION_MS[speed]}ms` }}>
@@ -217,6 +232,19 @@ function App() {
           )}
         </section>
         <section className="right">
+          {current && total > 0 && (
+            <div className="view-tabs">
+              <button className={cls(view === 'visual' && 'selected')} onClick={() => setView('visual')}>
+                Visual
+              </button>
+              <button className={cls(view === 'table' && 'selected')} onClick={() => setView('table')} title="The paper dry run: one column per variable, one row per step or loop pass">
+                Dry-run table
+              </button>
+            </div>
+          )}
+          {view === 'table' && current && total > 0 ? (
+            <DryRunTable steps={current.steps} loops={run?.loops} idx={idx} hidden={hidden} onJump={(s) => jumpTo(caseIdx, s)} />
+          ) : (
           <Canvas
             step={step}
             prev={prev}
@@ -231,6 +259,7 @@ function App() {
             onUnhide={(n) => setHidden((h) => h.filter((x) => x !== n))}
             hasRun={!!run}
           />
+          )}
         </section>
       </main>
 
@@ -258,146 +287,15 @@ function App() {
             </span>
           </div>
         )}
-        <Output run={run} current={current} expected={exp[caseIdx]} />
-        <AiPanel code={code} input={current?.input ?? input} line={step?.line} />
+        <Output
+          run={run}
+          current={current}
+          expected={exp[caseIdx]}
+          onExplain={canExplain ? () => ai.send({ kind: 'explain', caseIdx, expected: exp[caseIdx] }, `Explaining the ${ERROR_LABEL[error!.kind].toLowerCase()}`, caseIdx) : undefined}
+        />
+        <AiPanel ai={ai} code={code} input={current?.input ?? input} viewing={viewing} onJump={jumpTo} />
       </footer>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Ask Claude (AI-0): the key stays in the extension; this panel only sees whether one is set, and the reply
-// text that passed the spoiler guard.
-// ---------------------------------------------------------------------------
-
-interface AiReply {
-  id: number;
-  question: string;
-  text: string;
-  done?: Extract<ToWebview, { type: 'aiDone' }>;
-  error?: string;
-  needsKey?: boolean;
-}
-
-function AiPanel(p: { code: string; input?: string; line?: number }) {
-  const [open, setOpen] = useState(false);
-  const [status, setStatus] = useState<{ hasKey: boolean; model: string }>();
-  const [question, setQuestion] = useState('');
-  const [reply, setReply] = useState<AiReply>();
-  const busy = !!reply && !reply.done && !reply.error;
-
-  useEffect(() => {
-    const onMessage = (e: MessageEvent<ToWebview>) => {
-      const m = e.data;
-      if (m.type === 'aiStatus') setStatus({ hasKey: m.hasKey, model: m.model });
-      else if (m.type === 'aiDelta') setReply((r) => (r?.id === m.id ? { ...r, text: r.text + m.text } : r));
-      else if (m.type === 'aiDone') setReply((r) => (r?.id === m.id ? { ...r, done: m } : r));
-      else if (m.type === 'aiError') setReply((r) => (r?.id === m.id ? { ...r, error: m.message, needsKey: m.needsKey } : r));
-    };
-    window.addEventListener('message', onMessage);
-    vscode.postMessage({ type: 'aiStatus' });
-    return () => window.removeEventListener('message', onMessage);
-  }, []);
-
-  const send = () => {
-    const id = Date.now();
-    setReply({ id, question, text: '' });
-    vscode.postMessage({ type: 'aiAsk', id, question, code: p.code, input: p.input, line: p.line });
-  };
-  const setKey = () => vscode.postMessage({ type: 'aiSetKey' });
-  const d = reply?.done;
-
-  return (
-    <div className="ai">
-      <div className="ai-head">
-        <button className="ai-toggle" onClick={() => setOpen((o) => !o)}>
-          {open ? '▾' : '▸'} Ask Claude
-        </button>
-        {status && <span className="muted small mono">{status.model}</span>}
-        {status && !status.hasKey && (
-          <button className="small" onClick={setKey}>
-            Set API key
-          </button>
-        )}
-      </div>
-      {open && (
-        <>
-          {status && !status.hasKey && (
-            <div className="muted small">
-              Claude runs on your own Anthropic API key. It's kept in your OS keychain, never in settings or in this panel. Each request is capped (setting <span className="mono">leetcodeViz.ai.maxTokens</span>).
-            </div>
-          )}
-          <form
-            className="ai-ask"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (question.trim() && !busy) send();
-            }}
-          >
-            <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask about your code or this step, e.g. why does hi never move?" />
-            <button className="primary" type="submit" disabled={!question.trim() || busy}>
-              Ask
-            </button>
-            {busy && (
-              <button type="button" onClick={() => vscode.postMessage({ type: 'aiCancel', id: reply!.id })}>
-                Stop
-              </button>
-            )}
-          </form>
-          {reply && (
-            <div className="ai-reply">
-              {reply.text ? <ReplyText text={reply.text} /> : busy && <span className="muted">Claude is thinking…</span>}
-              {reply.error && (
-                <div className="error-box">
-                  <strong>Claude:</strong> {reply.error}{' '}
-                  {reply.needsKey && (
-                    <button className="small" onClick={setKey}>
-                      Set API key
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {d && (
-            <div className="muted small mono">
-              {[
-                d.cost !== undefined && `≈ $${d.cost.toFixed(4)}`,
-                d.inputTokens !== undefined && `${d.inputTokens.toLocaleString()} tokens in / ${d.outputTokens?.toLocaleString()} out`,
-                d.model,
-                d.hidden > 0 && `${d.hidden} code block${d.hidden > 1 ? 's' : ''} hidden`,
-                d.stop,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Reply text with `code` spans and **bold**; the spoiler guard's marker is styled as a note. */
-function ReplyText({ text }: { text: string }) {
-  const inline = (s: string) =>
-    s.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, i) =>
-      part.length > 2 && part.startsWith('`') && part.endsWith('`') ? (
-        <code key={i}>{part.slice(1, -1)}</code>
-      ) : part.length > 4 && part.startsWith('**') && part.endsWith('**') ? (
-        <strong key={i}>{part.slice(2, -2)}</strong>
-      ) : (
-        part
-      ),
-    );
-  return (
-    <>
-      {text.split('\n').map((line, i) => (
-        <div key={i} className={cls(line === HIDDEN_MARKER && 'ai-hidden')}>
-          {line ? inline(line) : ' '}
-        </div>
-      ))}
-    </>
   );
 }
 
@@ -600,7 +498,7 @@ const ERROR_LABEL: Record<string, string> = {
   internal: 'Internal error',
 };
 
-function Output({ run, current, expected }: { run: RunResult | null; current?: CaseResult; expected?: string }) {
+function Output({ run, current, expected, onExplain }: { run: RunResult | null; current?: CaseResult; expected?: string; onExplain?: () => void }) {
   if (!run) return null;
   const error = run.error ?? current?.error;
   const v = current ? verdict(current, expected) : undefined;
@@ -610,6 +508,11 @@ function Output({ run, current, expected }: { run: RunResult | null; current?: C
         <div className="error-box">
           <strong>{ERROR_LABEL[error.kind]}</strong>
           {error.line ? <span className="muted"> · line {error.line}</span> : null}
+          {onExplain && (
+            <button className="small explain" onClick={onExplain}>
+              Explain with Claude
+            </button>
+          )}
           <pre className="mono">{error.message}</pre>
         </div>
       )}

@@ -59,6 +59,8 @@ Inside the solution, everything is recorded. These get a visual view:
 
 `pair` is shown as two cells (see the roadmap in `BRAINSTORM.md`). Class member variables are shown in every method (marked `· member`). Containers of node pointers (a BFS `queue<TreeNode*>`) show node values (`→9`).
 
+**Dry-run table:** the **Visual | Dry-run table** switch over the right pane shows the paper dry run: one column per variable of the current call, one row per step, or per pass of a loop (the default when you're inside one). Values that changed since the row above are highlighted; a short array that changes gets a column per changing cell (`dp[3]`), and variables that never change are listed once above the table. Click a row to jump to that step.
+
 **Call stack:** with recursion, a breadcrumb at the top lists the active calls with their arguments (`maxDepth(root→20)`). Only the innermost call's variables are open; click a call to open it.
 
 **Recursion tree:** when a function calls itself, a tree of every call so far appears. Each node shows its arguments (recursive calls show only what changed, like `(start=2, path=[1,2])`), and **its return value appears when it returns** (`↩ 3`). The current call path is highlighted, finished calls are greyed, and calls that returned immediately (base cases, pruned branches) are dashed. Helper calls that aren't recursive are left out. The active call also shows `↩ returns …` on the step where it returns.
@@ -88,7 +90,13 @@ An index outside the array (like `i == n` when a loop ends) is drawn grey and da
 
 ### Ask Claude (optional, your own API key)
 
-The footer has an **Ask Claude** box: ask about your code or the step you're on ("why does `hi` never move?"). The answer streams in. Claude acts as a **tutor**: it explains with your line numbers and variable values, and **never writes code for you**. Any code in a reply is removed before it reaches the panel and replaced by a "code hidden" note.
+The footer has an **Ask Claude** box. Claude acts as a **tutor**: it explains with your line numbers and the run's real values, and **never writes code for you**. Any code in a reply is removed before it reaches the panel and replaced by a "code hidden" note.
+
+- **Narrate: this step / this iteration / this call**: a dry run in words, one line per step, like you'd do on paper ("[step 4] line 9: nums[2] is 3, less than the target, so…"). Hover a button to see which steps it covers.
+- **Explain with Claude** (on a compile error, crash or time limit): what went wrong, on which of your lines, and how the run got there.
+- **Ask**: any question about your code or the step you're on ("why does `hi` never move?"). Claude sees the state at the current step and the steps just before it.
+
+Every `[step N]` in an answer is a link: click it to jump there.
 
 1. Get an Anthropic API key at platform.claude.com → API keys.
 2. Command Palette → **"LeetCode Visualizer: Set Anthropic API Key"** (or the **Set API key** button in the panel). The key is stored in your OS keychain (VS Code SecretStorage), never in settings or files, and the panel never sees it. **"Remove Anthropic API Key"** deletes it.
@@ -104,6 +112,7 @@ Settings: `leetcodeViz.ai.model` (Claude Opus 5.5 by default; Sonnet 5.5, Haiku 
 | `npm run typecheck` | TypeScript check |
 | `npm run try` | Run every `samples/*.cpp` through the full pipeline and check the results |
 | `npm run guard-check` | Feed planted replies with code through the spoiler guard (whole, char by char, random chunks) |
+| `npm run narrate-check` | Build the narration prompts for the Phase 1 samples (no API call). `-- --live` asks Claude (needs `ANTHROPIC_API_KEY`, billed) and checks that every `[step N] line L` exists in the narrated scope |
 | `node dist/try.js --dump samples/07-binary-search.cpp` then open `dev/preview.html?autorun&step=5&speed=off` | Preview the panel in a browser with a recorded run (`speed=off` for screenshots) |
 
 Each sample's header comments say what to expect (`// input:` and `// expected:` once per test case, `// expect-error: runtime`, …).
@@ -118,4 +127,4 @@ pasted code ──tree-sitter──▶ instrumented code (+ generated main) ─�
 - `cpp/viz.hpp` keeps the live call stack and writes one JSON line per step (flushed, so a crash keeps everything up to the crash). C++17 has no reflection, so the instrumenter also adds a `viz_fields()` method to each of your structs (on the closing brace's line) that lists its fields for printing.
 - `src/runner.ts` compiles with `-std=c++17` and libc++ hardening (out-of-bounds `[]` becomes a clear error), runs with a step cap and a timeout, and reads the trace.
 - `webview/index.tsx` is the React + SVG panel.
-- `src/ai.ts` talks to Claude with the official `@anthropic-ai/sdk` (key from SecretStorage, streamed replies, cost per request); `src/spoilerGuard.ts` filters code out of the stream before it reaches the panel.
+- `src/slicer.ts` turns the recorded trace into a short prompt (a step scope, the state at its start, one line per step with what changed and what was read); `src/prompts.ts` has what Claude is asked; `src/claude.ts` streams a reply with the official `@anthropic-ai/sdk` through `src/spoilerGuard.ts`, which filters code out before it reaches the panel; `src/ai.ts` is the VS Code side (the key in SecretStorage, the last run).

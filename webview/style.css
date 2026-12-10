@@ -264,6 +264,19 @@ svg.viz .cell.evicted rect { stroke: var(--error); stroke-width: 2; stroke-dasha
 @keyframes lift-out { from { opacity: 1; transform: none; } to { opacity: 0.3; transform: translateY(-10px); } }
 @keyframes shift-x { from { transform: translateX(var(--shift)); } to { transform: none; } }
 
+/* ---------- view switch + dry-run table ---------- */
+.view-tabs { display: flex; gap: 4px; padding: 8px 10px 0; }
+.view-tabs button.selected { border-color: var(--accent); background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
+.dry-run { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.dry-run-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dry-run-scroll { max-height: calc(100vh - 230px); overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+.dry-run table { border-collapse: collapse; font-size: 12px; }
+.dry-run th { position: sticky; top: 0; background: var(--vscode-editorWidget-background, #252526); text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--border); }
+.dry-run td { padding: 3px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.dry-run tbody tr { cursor: pointer; }
+.dry-run tbody tr:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.05)); }
+.dry-run tr.current { background: var(--current-line); }
+.dry-run td.changed { color: var(--vscode-editorWarning-foreground, #cca700); font-weight: 700; }
 /* ---------- Ask Claude ---------- */
 .ai { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--border); padding-top: 6px; }
 .ai-head { display: flex; align-items: center; gap: 8px; }
@@ -274,6 +287,10 @@ button.small { padding: 1px 8px; font-size: 11px; }
 .ai-reply { max-height: 28vh; overflow: auto; line-height: 1.45; }
 .ai-reply code { font-family: var(--vscode-editor-font-family, monospace); background: var(--cell-bg); padding: 0 4px; border-radius: 3px; }
 .ai-hidden { color: var(--muted); font-style: italic; }
+.ai-narrate { display: flex; align-items: center; gap: 4px; }
+.ai-title { margin-bottom: 2px; }
+button.step-link { background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.error-box button.explain { margin-left: 8px; }
 /* ---------- test cases / controls / output ---------- */
 .cases { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 button.case.selected { border-color: var(--accent); background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
