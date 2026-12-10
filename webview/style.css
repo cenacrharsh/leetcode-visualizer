@@ -2,7 +2,8 @@
   --dur: 350ms;
   --border: var(--vscode-panel-border, #444);
   --muted: var(--vscode-descriptionForeground, #999);
-  --accent: var(--vscode-focusBorder, #3794ff);
+  /* text-safe accent: some themes make focusBorder dark (pointer labels vanished), links are always readable on the background */
+  --accent: var(--vscode-textLink-foreground, var(--vscode-focusBorder, #3794ff));
   --current-line: var(--vscode-editor-selectionHighlightBackground, rgba(55, 148, 255, 0.25));
   --flash: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 180, 40, 0.55));
   --error: var(--vscode-errorForeground, #f14c4c);
@@ -205,6 +206,52 @@ svg.graph .gnode.current circle { stroke: var(--accent); stroke-width: 4; stroke
 .graph-key .key.visited { background: var(--member); }
 svg.grid .cell.frontier rect { stroke: var(--ok); stroke-width: 2.5; stroke-dasharray: 4 3; }
 
+/* structs by value */
+.stacked { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.struct { display: flex; flex-direction: column; gap: 4px; padding-left: 8px; border-left: 2px solid var(--border); }
+.struct .field { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+/* struct nodes (tries, custom nodes) */
+svg.structs .slink path { fill: none; stroke: var(--muted); stroke-width: 1.5; transition: d var(--dur) ease-in-out; }
+svg.structs .slink.added path { stroke: var(--accent); stroke-width: 2.5; }
+svg.structs .slink-label { font-size: 11px; font-weight: 700; fill: var(--vscode-editorWarning-foreground, #cca700);
+  paint-order: stroke; stroke: var(--vscode-editor-background); stroke-width: 4px; }
+svg.structs .snode rect { fill: var(--cell-bg); stroke: var(--muted); stroke-width: 1.5; }
+svg.structs .snode text { font-size: 12px; }
+svg.structs .snode circle { fill: var(--cell-bg); stroke: var(--muted); stroke-width: 1.5; }
+svg.structs .snode .letter { font-size: 14px; font-weight: 700; }
+svg.structs .snode .caption { font-size: 11px; fill: var(--muted); }
+svg.structs .snode.flagged .caption { fill: var(--ok); font-weight: 700; }
+svg.structs .snode.flagged rect, svg.structs .snode.flagged circle { stroke: var(--ok); stroke-width: 3; }
+svg.structs .snode.on-path rect, svg.structs .snode.on-path circle { stroke: var(--accent); stroke-dasharray: 3 2; stroke-width: 2; }
+svg.structs .snode.current rect, svg.structs .snode.current circle { stroke: var(--accent); stroke-dasharray: none; stroke-width: 3; fill: var(--member); }
+svg.structs .snode.added rect, svg.structs .snode.updated rect, svg.structs .snode.added circle, svg.structs .snode.updated circle { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
+svg.structs .null-slot rect { fill: none; stroke: var(--muted); stroke-dasharray: 3 3; }
+svg.structs .null-slot text { fill: var(--muted); }
+svg.structs .struct-label text { fill: var(--accent); font-weight: 700; font-size: 11px; text-anchor: start;
+  paint-order: stroke; stroke: var(--vscode-editor-background); stroke-width: 4px; }
+svg.structs .struct-label.is-null text { fill: var(--muted); }
+/* linked lists: prev / random / child links */
+svg.list .prev-link { stroke-opacity: 0.45; }
+svg.list .random-link { stroke: var(--vscode-editorWarning-foreground, #cca700); stroke-opacity: 0.9; stroke-dasharray: 4 3; }
+svg.list .child-link { stroke: var(--ok); stroke-opacity: 0.9; stroke-dasharray: 4 3; }
+svg.list .extra-head path { fill: var(--vscode-editorWarning-foreground, #cca700); fill-opacity: 0.9; }
+/* union-find forest */
+svg.forest .fedge { fill: none; stroke: var(--muted); stroke-width: 1.5; transition: d var(--dur) ease-in-out; }
+svg.forest .fedge.changed { stroke: var(--accent); stroke-width: 2.5; }
+svg.forest .forest-head path { fill: var(--muted); }
+svg.forest .fnode circle { fill: var(--cell-bg); stroke: var(--muted); stroke-width: 1.5; }
+svg.forest .fnode.root circle { stroke: var(--vscode-foreground); stroke-width: 2.5; }
+svg.forest .fnode.on-path circle { stroke: var(--accent); stroke-dasharray: 3 2; stroke-width: 2; }
+svg.forest .fnode.current circle { stroke: var(--accent); stroke-dasharray: none; stroke-width: 3; fill: var(--member); }
+svg.forest .fnode.changed circle { animation: flash-fill calc(var(--dur) * 2.5) ease-out; }
+svg.forest .fnode .badge { font-size: 10px; fill: var(--vscode-editorWarning-foreground, #cca700); }
+svg.forest .fnode .flabel { fill: var(--accent); font-size: 11px; font-weight: 700; text-anchor: start; }
+/* segment tree / Fenwick tree */
+svg.segtree .sedge { stroke: var(--muted); stroke-width: 1.5; }
+svg.segtree .snode.current rect { stroke: var(--accent); stroke-width: 3; fill: var(--member); }
+svg.segtree .slabel { fill: var(--accent); font-size: 11px; font-weight: 700; text-anchor: start; }
+svg.viz .fenwick-bar { fill: var(--muted); fill-opacity: 0.35; stroke: none; }
+svg.viz .fenwick-bar.hot { fill: var(--accent); fill-opacity: 0.85; }
 /* monotonic stack: array indexes currently on the stack, and the ones just popped */
 svg.viz .cell.member rect { fill: var(--member); }
 svg.viz .cell.evicted rect { stroke: var(--error); stroke-width: 2; stroke-dasharray: 4 3; }

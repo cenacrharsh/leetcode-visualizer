@@ -10,12 +10,45 @@ export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.mi
 export const isPtr = (x: Json | undefined): x is PtrJson & { [k: string]: Json } => typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$ptr === 'string';
 export const ptrAddr = (x: Json | undefined) => (isPtr(x) && !x.bad ? x.$ptr : undefined);
 
+/** A struct value of the pasted code: {"$struct": "Edge", "f": {"cost": 3, ...}}. */
+export interface StructJson {
+  $struct: string;
+  f: { [field: string]: Json };
+}
+export const isStruct = (x: Json | undefined): x is StructJson & { [k: string]: Json } =>
+  typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$struct === 'string' && typeof x.f === 'object' && x.f !== null && !Array.isArray(x.f);
+
 const fmt = (x: Json): string =>
-  typeof x === 'string' ? JSON.stringify(x) : isPtr(x) ? `→@${x.$ptr.slice(-4)}` : typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x);
+  typeof x === 'string'
+    ? JSON.stringify(x)
+    : isPtr(x)
+      ? `→@${x.$ptr.slice(-4)}`
+      : isStruct(x)
+        ? `(${Object.values(x.f).map(fmt).join(',')})` // a struct in a cell: its field values, in order
+        : typeof x === 'object' && x !== null
+          ? JSON.stringify(x)
+          : String(x);
 export const fmtCell = (x: Json, heap?: Record<string, HeapNode>): string => {
-  if (isPtr(x) && heap?.[x.$ptr]) return `→${fmtCell(heap[x.$ptr].val)}`; // a node pointer in a container: its value
+  if (isPtr(x) && heap?.[x.$ptr]) return `→${nodeText(heap[x.$ptr])}`; // a node pointer in a container: its value
   return typeof x === 'string' ? (x === ' ' ? '␣' : x) : fmt(x);
 };
+
+export const isStructNode = (n: HeapNode) => typeof n.$struct === 'string';
+/**
+ * A struct node's simple fields, short: true flags by name (`isEnd`), non-empty strings as is (a trie's `word`),
+ * numbers as `name=value`. Pointers, containers, false and empty values are left out.
+ */
+export function structSummary(f: { [field: string]: Json }): string {
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(f)) {
+    if (v === true) parts.push(k);
+    else if (typeof v === 'string' && v) parts.push(v);
+    else if (typeof v === 'number') parts.push(`${k}=${v}`);
+  }
+  return parts.join(' ');
+}
+/** Short text for a heap node: its value, or for a struct node its simple fields (else its type name). */
+export const nodeText = (n: HeapNode): string => (isStructNode(n) ? structSummary(n.f ?? {}) || n.$struct! : fmtCell(n.val ?? null));
 
 /** The current step's heap, so containers of node pointers (a BFS queue) can show node values. */
 export const HeapContext = createContext<Record<string, HeapNode> | undefined>(undefined);
@@ -35,7 +68,7 @@ export function measure(s: string, px: number): number {
   return measureCtx.measureText(s).width;
 }
 const textWidth = (s: string) => measure(s, 13) + 16; // cell text is 13px, plus padding
-const shorten = (s: string, max = 40) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
+export const shorten = (s: string, max = 40) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
 
 // ---------------------------------------------------------------------------
 // Value dispatch
@@ -57,7 +90,10 @@ const sameCell = (a: Json | undefined, b: Json | undefined) => a === b || (typeo
 const isObj = (v: Json | undefined): v is { [k: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const isMap = (v: Json | undefined): v is MapJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$map);
 export const isSet = (v: Json | undefined): v is SetJson & { [k: string]: Json } => isObj(v) && Array.isArray(v.$set);
-const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object' || isPtr(x));
+const isSimple = (x: Json) => x === null || typeof x !== 'object' || isPtr(x);
+/** A row of cells: simple values, node pointers, or small structs of simple fields (drawn as `(3,0,1)`). */
+const isCells = (v: Json | undefined): v is Cell[] => Array.isArray(v) && v.every((x) => isSimple(x) || (isStruct(x) && Object.values(x.f).every(isSimple)));
+const isInts = (v: Json | undefined): v is number[] => Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isInteger(x));
 /** vector<string> board (N-Queens, Word Search): 2+ strings of the same length 2+, drawn as a character grid. */
 const isStringGrid = (v: Json | undefined): v is string[] =>
   Array.isArray(v) && v.length >= 2 && v.every((r) => typeof r === 'string' && r.length >= 2 && r.length === (v[0] as string).length);
@@ -95,13 +131,15 @@ export function ValueView(p: {
   crashed: boolean;
   heap?: Record<string, HeapNode>;
   reads?: Json[]; // indexes / [row, col] / keys this variable was read at since the previous step
+  stack?: TraceFrame[]; // the whole call stack (a union-find's recursive `find` calls)
 }) {
   const { v, prev } = p;
   const reads = p.reads ?? [];
   if (isPtr(v.v) || (v.v === null && v.t.includes('*'))) {
     // A node pointer: drawn as a label in the linked-list view; here just where it points.
     const node = ptrAddr(v.v) ? p.heap?.[ptrAddr(v.v)!] : undefined;
-    const text = v.v === null ? 'null' : isPtr(v.v) && v.v.bad ? 'invalid pointer' : node ? `→ node ${fmtCell(node.val)}` : '→ ?';
+    const what = node && isStructNode(node) ? `${node.$struct} ${structSummary(node.f ?? {})}`.trim() : node ? `node ${nodeText(node)}` : '';
+    const text = v.v === null ? 'null' : isPtr(v.v) && v.v.bad ? 'invalid pointer' : node ? `→ ${what}` : '→ ?';
     const changed = prev !== undefined && JSON.stringify(prev.v) !== JSON.stringify(v.v);
     return (
       <span key={changed ? `c${p.stepKey}` : 'same'} className={cls('scalar mono', changed && 'changed', v.v === null && 'muted')} title={isPtr(v.v) ? v.v.$ptr : undefined}>
@@ -124,6 +162,9 @@ export function ValueView(p: {
   if (isSet(v.v)) {
     return <SetView value={v.v} prev={isSet(prev?.v) ? prev.v : undefined} reads={reads} stepKey={p.stepKey} />;
   }
+  if (isStruct(v.v)) {
+    return <StructView {...p} value={v.v} prevValue={isStruct(prev?.v) ? prev.v : undefined} />;
+  }
   if (isStringGrid(v.v)) {
     const rows = v.v.map((r) => [...r]);
     const before = isStringGrid(prev?.v) ? prev.v.map((r) => [...r]) : undefined;
@@ -133,8 +174,36 @@ export function ValueView(p: {
     return <GridView rows={v.v} prev={isGrid(prev?.v) ? prev.v : undefined} cursors={cursorPositions(v.n, p.frame, p.hints)} frontier={gridFrontier(p.frame, v.v.length, Math.max(...v.v.map((r) => r.length)))} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
   }
   const marks = arrayMarks(v.n, p.frame, p.prevFrame, p.hints);
+  const kind = p.hints.kinds[v.n];
+  if (isInts(v.v) && (kind === 'forest' || kind === 'segtree' || kind === 'fenwick')) {
+    const before = isInts(prev?.v) ? prev.v : undefined;
+    const array = <ArrayView items={v.v} prev={before} {...marks} reads={reads} stepKey={p.stepKey} crashed={p.crashed} fenwick={kind === 'fenwick'} />;
+    if (kind === 'fenwick') return array;
+    if (kind === 'segtree') {
+      return (
+        <div className="stacked">
+          <SegTreeView name={v.n} items={v.v} prev={before} reads={reads} ptrs={marks.ptrs} stepKey={p.stepKey} />
+          {array}
+        </div>
+      );
+    }
+    return (
+      <div className="stacked">
+        {array}
+        <ForestView name={v.n} parent={v.v} prev={before} ptrs={marks.ptrs} frame={p.frame} stack={p.stack} hints={p.hints} stepKey={p.stepKey} />
+      </div>
+    );
+  }
   if (isCells(v.v)) {
-    return <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} {...marks} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
+    const array = <ArrayView items={v.v} prev={isCells(prev?.v) ? prev.v : undefined} {...marks} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
+    const first = (v.v as Json[]).find(isStruct);
+    if (!first) return array;
+    return (
+      <div className="stacked">
+        <div className="muted small mono">({Object.keys(first.f).join(', ')})</div>
+        {array}
+      </div>
+    );
   }
   if (typeof v.v === 'string' && /string/.test(v.t)) {
     return <ArrayView items={[...v.v]} prev={typeof prev?.v === 'string' ? [...prev.v] : undefined} {...marks} reads={reads} stepKey={p.stepKey} crashed={p.crashed} />;
@@ -222,15 +291,16 @@ function storedValue(container: string, frame: TraceFrame, hints: VizHints): ((x
   return undefined;
 }
 
-const CW = 44; // cell width
+const CW = 44; // cell width (arrays widen theirs to fit their values)
 const CH = 34; // cell height
 const IDX = 20; // index label row
 const PTR = 26; // height of one pointer row
 
-function ArrayView(p: { items: Cell[]; prev?: Cell[]; reads?: Json[]; stepKey: number; crashed: boolean } & ArrayMarks) {
+function ArrayView(p: { items: Cell[]; prev?: Cell[]; reads?: Json[]; stepKey: number; crashed: boolean; fenwick?: boolean } & ArrayMarks) {
   const fmtCell = useCellFormat();
   const arrowId = useId();
   const n = p.items.length;
+  const CW = clamp(Math.max(0, ...p.items.map((x) => textWidth(fmtCell(x)))), 44, 140); // cell width: fits the widest value
   const changedIdx = p.items.map((x, i) => (p.prev !== undefined && (i >= p.prev.length || !sameCell(p.prev[i], x)) ? i : -1)).filter((i) => i >= 0);
   const read = new Set((p.reads ?? []).filter((r): r is number => typeof r === 'number' && r >= 0 && r < n));
   // dependency arrows: when one cell was written, arcs from the cells read to compute it
@@ -248,7 +318,11 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; reads?: Json[]; stepKey: n
   const rows = Math.max(0, ...placed.map((x) => x.level + 1));
   const width = (Math.max(n, 1) + leftPad + rightPad) * CW + 2;
   const ARC = 18; // room above the cells for dependency arcs
-  const height = ARC + CH + IDX + rows * PTR + 4;
+  // Fenwick tree: bit[i] holds the sum of the lowbit(i) positions ending at i; one bar per i, a lane per lowbit
+  const LANE = 8;
+  const lanes = p.fenwick && n > 1 ? Math.floor(Math.log2(n - 1)) + 1 : 0;
+  const barsY = CH + IDX + rows * PTR + 6;
+  const height = ARC + CH + IDX + rows * PTR + 4 + (lanes ? lanes * LANE + 6 : 0);
   // The window covers cells from..to (inclusive), clipped to the array; an empty window (from > to) is not drawn.
   const win = p.window && n > 0 ? [clamp(p.window[0], 0, n - 1), clamp(p.window[1], 0, n - 1)] : undefined;
   const showWindow = !!win && p.window![0] <= p.window![1] && p.window![1] >= 0 && p.window![0] < n;
@@ -288,6 +362,16 @@ function ArrayView(p: { items: Cell[]; prev?: Cell[]; reads?: Json[]; stepKey: n
           const lift = Math.min(16, 8 + Math.abs(target! - i) * 2);
           return <path key={`d${i}-${p.stepKey}`} className="dep" d={`M ${sx} 0 C ${sx} ${-lift} ${tx} ${-lift} ${tx} -1`} markerEnd={`url(#${CSS.escape(arrowId)})`} />;
         })}
+        {lanes > 0 &&
+          Array.from({ length: n - 1 }, (_, k) => k + 1).map((i) => {
+            const low = i & -i;
+            const hot = read.has(i) || changedIdx.includes(i) || placed.some((x) => x.index === i);
+            return (
+              <rect key={`f${i}`} className={cls('fenwick-bar', hot && 'hot')} x={(i - low + 1) * CW + 3} y={barsY + Math.log2(low) * LANE} width={low * CW - 6} height={LANE - 3} rx={2}>
+                <title>{`[${i}] covers ${i - low + 1}..${i}`}</title>
+              </rect>
+            );
+          })}
         {placed.map((ptr) => (
           <g key={ptr.name} className={cls('ptr slide', ptr.oob && 'oob', ptr.oob && p.crashed && 'error')} style={{ transform: `translate(${ptr.slot * CW + CW / 2}px, ${CH + IDX + ptr.level * PTR}px)` }}>
             <path d="M0,0 L-6,8 L6,8 Z" />
@@ -307,6 +391,247 @@ function DepArrowDef({ id }: { id: string }) {
         <path d="M 0 0 L 10 5 L 0 10 z" />
       </marker>
     </defs>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Structs of the pasted code, by value: simple ones inline, others field by field (each drawn like a variable)
+// ---------------------------------------------------------------------------
+
+function StructView(p: Parameters<typeof ValueView>[0] & { value: StructJson; prevValue?: StructJson }) {
+  const fmtCell = useCellFormat();
+  const fields = Object.entries(p.value.f);
+  if (fields.every(([, x]) => isSimple(x))) {
+    const changed = p.prev !== undefined && JSON.stringify(p.prevValue) !== JSON.stringify(p.value);
+    return (
+      <span key={changed ? `c${p.stepKey}` : 'same'} className={cls('scalar mono', changed && 'changed')}>
+        {`{${fields.map(([k, x]) => `${k}: ${fmtCell(x)}`).join(', ')}}`}
+      </span>
+    );
+  }
+  return (
+    <div className="struct">
+      {fields.map(([k, x]) => (
+        <div key={k} className="field">
+          <span className="mono small muted">.{k}</span>
+          <ValueView {...p} v={{ n: k, t: '', v: x }} prev={p.prevValue ? { n: k, t: '', v: p.prevValue.f[k] ?? null } : undefined} reads={undefined} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Arrays that are trees: a union-find forest (i → parent[i]) and a segment tree (node i → 2i, 2i+1)
+// ---------------------------------------------------------------------------
+
+/** Tidy layout of a tree given by a children function: leaves left to right, each parent centred over its children. */
+export function tidy<K>(roots: K[], kids: (i: K) => K[]) {
+  const pos = new Map<K, { x: number; depth: number }>();
+  let next = 0;
+  let depth = 0;
+  const place = (i: K, d: number): number => {
+    pos.set(i, { x: 0, depth: d }); // set first, so a cycle (a bug in the code) stops here
+    depth = Math.max(depth, d);
+    const xs = kids(i)
+      .filter((k) => !pos.has(k))
+      .map((k) => place(k, d + 1));
+    const x = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : next++;
+    pos.set(i, { x, depth: d });
+    return x;
+  };
+  for (const r of roots) {
+    if (pos.has(r)) continue;
+    place(r, 0);
+    next += 0.3; // gap between trees
+  }
+  return { pos, width: Math.max(next - 0.3, 1), depth };
+}
+
+const FR = 14; // forest node radius
+const FDX = 38;
+const FDY = 58;
+const FOREST_MAX = 200;
+const RANK_NAME = /^(rank|ranks|rnk|rk|size|sizes|sz|cnt|count|weight|height)$/i;
+
+/**
+ * Union-find as a forest: every index points up to parent[index]; roots (parent[i] == i) at the top.
+ * Laid out per step, so `union` and path compression show as nodes sliding to their new parent.
+ * The innermost call's index variables (find's `x`) mark nodes; outer calls of the same function (a recursive
+ * find) mark the path being compressed. A rank/size array of the same length is shown under each node.
+ */
+function ForestView(p: { name: string; parent: number[]; prev?: number[]; ptrs: Ptr[]; frame: TraceFrame; stack?: TraceFrame[]; hints: VizHints; stepKey: number }) {
+  const arrowId = useId();
+  const n = p.parent.length;
+  if (n === 0 || n > FOREST_MAX) return null;
+  const isRoot = (i: number) => p.parent[i] < 0 || p.parent[i] >= n || p.parent[i] === i;
+  const kids: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) if (!isRoot(i)) kids[p.parent[i]].push(i);
+  const all = Array.from({ length: n }, (_, i) => i);
+  const { pos, width, depth } = tidy([...all.filter(isRoot), ...all], (i) => kids[i]);
+
+  const stack = p.stack ?? [p.frame];
+  const inner = stack.at(-1)!;
+  const plain = (p.hints.pointers[p.name] ?? []).filter((x) => /^\w+$/.test(x));
+  const valuesIn = (f: TraceFrame) => plain.flatMap((name) => (intVar(f, name) !== undefined ? [{ name, index: intVar(f, name)! }] : []));
+  const current = inner === p.frame ? p.ptrs : valuesIn(inner);
+  const path = new Set(stack.filter((f) => f !== inner && f.fn === inner.fn).flatMap((f) => valuesIn(f).map((x) => x.index)));
+  const labels = new Map<number, string[]>();
+  for (const c of current) if (pos.has(c.index)) labels.set(c.index, [...(labels.get(c.index) ?? []), c.name]);
+  const badge = [...stack]
+    .reverse()
+    .flatMap((f) => f.vars)
+    .find((v) => v.n !== p.name && RANK_NAME.test(v.n) && isInts(v.v) && v.v.length === n);
+
+  const at = (i: number) => ({ x: 16 + FR + pos.get(i)!.x * FDX, y: 8 + FR + pos.get(i)!.depth * FDY });
+  const changed = (i: number) => p.prev !== undefined && p.prev[i] !== p.parent[i];
+  return (
+    <svg className="viz forest" width={32 + width * FDX + 40} height={16 + 2 * FR + depth * FDY + (badge ? 14 : 0)}>
+      <defs>
+        <marker id={arrowId} className="forest-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" />
+        </marker>
+      </defs>
+      {all
+        .filter((i) => !isRoot(i) && pos.has(p.parent[i]))
+        .map((i) => {
+          const a = at(i);
+          const b = at(p.parent[i]);
+          const by = b.y + (badge && b.y < a.y ? 12 : 0); // arrive under the parent's badge
+          const len = Math.max(1, Math.hypot(b.x - a.x, by - a.y));
+          const [ux, uy] = [(b.x - a.x) / len, (by - a.y) / len];
+          const d = `path("M ${a.x + ux * FR} ${a.y + uy * FR} L ${b.x - ux * (FR + 2)} ${by - uy * (FR + 2)}")`;
+          return <path key={`e${i}`} className={cls('fedge', changed(i) && 'changed')} style={{ d } as React.CSSProperties} markerEnd={`url(#${CSS.escape(arrowId)})`} />;
+        })}
+      {all.map((i) => {
+        const { x, y } = at(i);
+        return (
+          <g key={i} className="slide" style={{ transform: `translate(${x}px, ${y}px)` }}>
+            <g key={changed(i) ? `c${p.stepKey}` : 'same'} className={cls('fnode', isRoot(i) && 'root', labels.has(i) && 'current', path.has(i) && 'on-path', changed(i) && 'changed')}>
+              <title>{`${p.name}[${i}] = ${p.parent[i]}`}</title>
+              <circle r={FR} />
+              <text>{i}</text>
+              {badge && (
+                <text className="badge" y={FR + 9}>
+                  {`${badge.n.slice(0, 2)}=${(badge.v as number[])[i]}`}
+                </text>
+              )}
+              {labels.has(i) && (
+                <text className="flabel" x={FR + 3} y={-FR + 3}>
+                  {labels.get(i)!.join(', ')}
+                </text>
+              )}
+            </g>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/** For each segment-tree array of a case: the nodes the run ever used, and the [l, r] range seen with each node. */
+export interface SegInfo {
+  used: Set<number>;
+  ranges: Map<number, [number, number]>;
+}
+export const SegInfoContext = createContext<Map<string, SegInfo>>(new Map());
+const RANGE_PAIRS: [string, string][] = [
+  ['l', 'r'],
+  ['lo', 'hi'],
+  ['start', 'end'],
+  ['tl', 'tr'],
+  ['s', 'e'],
+  ['low', 'high'],
+  ['left', 'right'],
+];
+
+/**
+ * Used nodes: read (`acc`) or changed at some step. A 4n-sized tree has many slots no node maps to; only used ones are drawn.
+ * Ranges: whenever a frame holds a node index (an index variable of the array) next to an `l, r`-like pair.
+ */
+export function segTreeInfo(steps: TraceStep[], hints: VizHints): Map<string, SegInfo> {
+  const out = new Map<string, SegInfo>();
+  const names = Object.entries(hints.kinds).flatMap(([n, k]) => (k === 'segtree' ? [n] : []));
+  const baseline = new Map<string, Json[]>();
+  for (const name of names) out.set(name, { used: new Set(), ranges: new Map() });
+  if (names.length === 0) return out;
+  for (const step of steps) {
+    for (const [name, key] of step.acc ?? []) if (typeof key === 'number') out.get(name)?.used.add(key);
+    for (const f of step.stack) {
+      for (const name of names) {
+        const v = f.vars.findLast((x) => x.n === name)?.v;
+        if (!Array.isArray(v)) continue;
+        const info = out.get(name)!;
+        const base = baseline.get(name);
+        if (!base || base.length !== v.length) baseline.set(name, v); // created or resized: a new baseline
+        else v.forEach((x, i) => x !== base[i] && info.used.add(i));
+        for (const ptr of hints.pointers[name] ?? []) {
+          const node = intVar(f, ptr);
+          if (node === undefined || info.ranges.has(node)) continue;
+          for (const [a, b] of RANGE_PAIRS) {
+            const l = intVar(f, a);
+            const r = intVar(f, b);
+            if (l !== undefined && r !== undefined && l <= r) {
+              info.ranges.set(node, [l, r]);
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** A segment tree array drawn as its tree: root 1 (children 2i, 2i+1) or root 0 (2i+1, 2i+2), whichever the run used. */
+function SegTreeView(p: { name: string; items: number[]; prev?: number[]; reads: Json[]; ptrs: Ptr[]; stepKey: number }) {
+  const info = useContext(SegInfoContext).get(p.name);
+  const n = p.items.length;
+  const used = info?.used.size ? info.used : new Set(p.items.flatMap((x, i) => (x !== 0 ? [i] : [])));
+  if (used.size === 0) return null;
+  const root = used.has(0) ? 0 : 1;
+  const children = (i: number) => (root === 0 ? [2 * i + 1, 2 * i + 2] : [2 * i, 2 * i + 1]);
+  const memo = new Map<number, boolean>();
+  const shown = (i: number): boolean => {
+    if (i >= n) return false;
+    if (!memo.has(i)) memo.set(i, used.has(i) || children(i).some(shown));
+    return memo.get(i)!;
+  };
+  if (!shown(root)) return null;
+  const { pos, width, depth } = tidy([root], (i) => children(i).filter(shown));
+  const w = Math.max(34, ...[...pos.keys()].map((i) => textWidth(String(p.items[i])) - 4));
+  const DX = w + 10;
+  const DY = 62; // node, its range label, then the edges
+  const at = (i: number) => ({ x: 4 + pos.get(i)!.x * DX, y: 4 + pos.get(i)!.depth * DY });
+  const read = new Set(p.reads.filter((r): r is number => typeof r === 'number'));
+  const labels = new Map<number, string[]>();
+  for (const ptr of p.ptrs) if (pos.has(ptr.index)) labels.set(ptr.index, [...(labels.get(ptr.index) ?? []), ptr.name]);
+  return (
+    <svg className="viz segtree" width={8 + width * DX + 40} height={8 + depth * DY + 40}>
+      {[...pos.keys()].flatMap((i) =>
+        children(i)
+          .filter((k) => pos.has(k))
+          .map((k) => <line key={`e${k}`} className="sedge" x1={at(i).x + w / 2} y1={at(i).y + 40} x2={at(k).x + w / 2} y2={at(k).y} />),
+      )}
+      {[...pos.keys()].map((i) => {
+        const changed = p.prev !== undefined && p.prev[i] !== p.items[i];
+        const range = info?.ranges.get(i);
+        const { x, y } = at(i);
+        return (
+          <g key={changed ? `${i}-${p.stepKey}` : `${i}`} className={cls('cell snode', changed && 'changed', read.has(i) && !changed && 'read', labels.has(i) && 'current')} transform={`translate(${x}, ${y})`}>
+            <title>{`${p.name}[${i}]${range ? ` covers ${range[0]}..${range[1]}` : ''}`}</title>
+            <rect width={w} height={24} rx={5} />
+            <text x={w / 2} y={12}>{p.items[i]}</text>
+            <text className="idx" x={w / 2} y={33}>{range ? (range[0] === range[1] ? `[${range[0]}]` : `[${range[0]}..${range[1]}]`) : `#${i}`}</text>
+            {labels.has(i) && (
+              <text className="slabel" x={w + 3} y={4}>
+                {labels.get(i)!.join(', ')}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 
@@ -720,20 +1045,23 @@ export interface ListLayout {
 }
 
 export const isTreeNode = (n: HeapNode) => 'left' in n || 'right' in n;
-export const isListNode = (n: HeapNode) => 'next' in n;
+export const isListNode = (n: HeapNode) => 'next' in n && !isStructNode(n);
 export const isGraphNode = (n: HeapNode) => 'neighbors' in n;
 
-/** Whether a pointer variable belongs to the list view or the tree view (null pointers: by their type). */
-type PtrKind = 'list' | 'tree' | 'graph';
+/** Which view a pointer variable belongs to: list, tree, graph, or struct nodes (null pointers: by their type). */
+type PtrKind = 'list' | 'tree' | 'graph' | 'struct';
 
 function ptrKind(v: TraceVar, heap: Record<string, HeapNode> | undefined): PtrKind {
   const node = heap?.[ptrAddr(v.v) ?? ''];
-  if (node) return isGraphNode(node) ? 'graph' : isTreeNode(node) ? 'tree' : 'list';
+  if (node) return isStructNode(node) ? 'struct' : isGraphNode(node) ? 'graph' : isTreeNode(node) ? 'tree' : 'list';
   if (/tree/i.test(v.t)) return 'tree';
   if (/list/i.test(v.t)) return 'list';
-  if (/^Node\s*\*/.test(v.t)) return 'graph';
   const nodes = Object.values(heap ?? {});
-  return nodes.some(isTreeNode) && !nodes.some(isListNode) ? 'tree' : 'list';
+  const base = v.t.replace(/·.*$/, '').replace(/\bconst\b|[*&\s]/g, '');
+  if (nodes.some((n) => n.$struct === base)) return 'struct';
+  if (base === 'Node') return nodes.some(isListNode) && !nodes.some(isGraphNode) ? 'list' : 'graph'; // Clone Graph's Node, or a Random-Pointer / Multilevel list's
+  if (nodes.some(isTreeNode) && !nodes.some(isListNode)) return 'tree';
+  return nodes.some(isListNode) ? 'list' : 'struct';
 }
 
 /** Node pointers of a frame (variables holding a node pointer, or null if declared as a pointer), optionally of one kind. */
@@ -758,11 +1086,14 @@ export function layoutLists(steps: TraceStep[]): ListLayout {
   const used = new Set<string>();
   const labelRows: number[] = [1];
   let rows = 0;
-  for (const step of steps) {
+  // The first step, then the last (nodes created during the run, like copies, get placed as the finished lists), then the rest.
+  const order = steps.length > 1 ? [steps[0], steps[steps.length - 1], ...steps.slice(1, -1)] : steps;
+  for (const step of order) {
     const heap = listNodes(step.heap);
     if (!heap) continue;
     const fromVars = step.stack.flatMap((f) => f.vars.map((v) => ptrAddr(v.v)).filter((a): a is string => !!a && !!heap[a]));
     const targets = new Set(Object.values(heap).map((n) => ptrAddr(n.next)));
+    const childOf = new Map(Object.entries(heap).flatMap(([a, n]) => (ptrAddr(n.child) ? [[ptrAddr(n.child)!, a] as const] : []))); // multilevel lists
     const roots = [...fromVars, ...Object.keys(heap).filter((a) => !targets.has(a)), ...Object.keys(heap)];
     for (const root of roots) {
       let prev: Slot | undefined;
@@ -771,7 +1102,8 @@ export function layoutLists(steps: TraceStep[]): ListLayout {
         seen.add(a);
         let slot = slots.get(a);
         if (!slot) {
-          slot = prev && !used.has(`${prev.row},${prev.col + 1}`) ? { row: prev.row, col: prev.col + 1 } : { row: rows, col: prev ? prev.col + 1 : 0 };
+          const above = prev ? undefined : slots.get(childOf.get(a) ?? ''); // a child list starts under its parent node
+          slot = prev && !used.has(`${prev.row},${prev.col + 1}`) ? { row: prev.row, col: prev.col + 1 } : { row: rows, col: prev ? prev.col + 1 : (above?.col ?? 0) };
           if (slot.row === rows) rows++;
           slots.set(a, slot);
           used.add(`${slot.row},${slot.col}`);
@@ -802,11 +1134,13 @@ const BELOW = 30; // room for arrows that curve under a row
 export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceStep; frame?: TraceFrame; hidden: string[]; stepKey: number }) {
   const heap = listNodes(p.step.heap) ?? {};
   const { slots, rows, labelRows } = p.layout;
+  const nodes = Object.values(heap);
+  const ARCS = nodes.some((n) => 'random' in n) ? 34 : 0; // room above each row for `random` arcs
   // y of each row's node boxes
   const rowY: number[] = [];
   let y = 0;
   for (let r = 0; r < rows; r++) {
-    rowY[r] = y + labelRows[r] * LBL + 6;
+    rowY[r] = y + labelRows[r] * LBL + 6 + ARCS;
     y = rowY[r] + NH + BELOW;
   }
   const maxCol = Math.max(0, ...[...slots.values()].map((s) => s.col));
@@ -815,10 +1149,10 @@ export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceS
   const width = x0 + (maxCol + 1) * COL + 4;
   const height = y - BELOW + 34;
 
-  const arrow = (from: Slot, to: Slot | undefined) => {
+  const arrow = (from: Slot, to: Slot | undefined, dy = 0) => {
     const a = at(from);
     const sx = a.x + NW;
-    const sy = a.y + NH / 2;
+    const sy = a.y + NH / 2 + dy;
     if (!to) return `path("M ${sx} ${sy} C ${sx + 6} ${sy} ${sx + 10} ${sy} ${sx + 16} ${sy}")`; // stub to ∅
     const b = at(to);
     if (to.row === from.row && to.col === from.col + 1) {
@@ -832,8 +1166,36 @@ export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceS
       const dip = by + 14 + Math.min(Math.abs(to.col - from.col), 4) * 3;
       return `path("M ${fx} ${by} C ${fx} ${dip} ${tx} ${dip} ${tx} ${by + 2}")`;
     }
-    const ty = b.y + NH / 2;
+    const ty = b.y + NH / 2 + dy;
     return `path("M ${sx} ${sy} C ${sx + 40} ${sy} ${b.x - 40} ${ty} ${b.x - 2} ${ty}")`;
+  };
+  // doubly linked: `prev` runs right to left, below `next`
+  const back = (from: Slot, to: Slot) => {
+    const a = at(from);
+    const b = at(to);
+    const sy = a.y + NH / 2 + 7;
+    const ty = b.y + NH / 2 + 7;
+    if (to.row === from.row && to.col === from.col - 1) return `path("M ${a.x} ${sy} C ${a.x - 10} ${sy} ${b.x + NW + 10} ${ty} ${b.x + NW + 2} ${ty}")`;
+    return `path("M ${a.x} ${sy} C ${a.x - 40} ${sy} ${b.x + NW + 40} ${ty} ${b.x + NW + 2} ${ty}")`;
+  };
+  // `random`: a dashed arc over the row, top to top
+  const arc = (from: Slot, to: Slot) => {
+    const a = at(from);
+    const b = at(to);
+    const ax = a.x + NW / 2 - 6;
+    if (from.row === to.row && from.col === to.col) return `path("M ${ax} ${a.y} C ${ax - 14} ${a.y - 22} ${ax + 26} ${a.y - 22} ${ax + 12} ${a.y - 2}")`;
+    const bx = b.x + NW / 2 + 6;
+    const h = 8 + Math.min(Math.abs(to.col - from.col), 4) * 6;
+    return `path("M ${ax} ${a.y} C ${ax} ${Math.min(a.y, b.y) - h} ${bx} ${Math.min(a.y, b.y) - h} ${bx} ${b.y - 2}")`;
+  };
+  // `child`: down to the head of the child list
+  const down = (from: Slot, to: Slot) => {
+    const a = at(from);
+    const b = at(to);
+    const ax = a.x + NW / 2;
+    const bx = b.x + NW / 2;
+    const mid = (a.y + NH + b.y) / 2;
+    return `path("M ${ax} ${a.y + NH} C ${ax} ${mid} ${bx} ${mid} ${bx} ${b.y - 2}")`;
   };
 
   // pointer labels: innermost frame's node pointers, stacked above their node (or the ∅ slot)
@@ -853,6 +1215,9 @@ export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceS
         <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M 0 0 L 10 5 L 0 10 z" />
         </marker>
+        <marker id="arrowhead-extra" className="extra-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" />
+        </marker>
       </defs>
       <g className="null-slot" transform={`translate(4, ${rowY[0]})`}>
         <rect width={NW - 8} height={NH} rx={4} />
@@ -863,14 +1228,21 @@ export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceS
         if (!from) return null;
         const to = slots.get(ptrAddr(node.next) ?? '');
         const isNull = node.next === null || node.next === undefined;
+        const dy = 'prev' in node ? -7 : 0;
+        const prevTo = slots.get(ptrAddr(node.prev) ?? '');
+        const randomTo = slots.get(ptrAddr(node.random) ?? '');
+        const childTo = slots.get(ptrAddr(node.child) ?? '');
         return (
           <g key={`e${addr}`}>
-            <path className="link" style={{ d: arrow(from, isNull ? undefined : to) } as React.CSSProperties} markerEnd={isNull ? undefined : 'url(#arrowhead)'} />
+            <path className="link" style={{ d: arrow(from, isNull ? undefined : to, dy) } as React.CSSProperties} markerEnd={isNull ? undefined : 'url(#arrowhead)'} />
             {isNull && (
-              <text className="null-end" x={at(from).x + NW + 24} y={at(from).y + NH / 2}>
+              <text className="null-end" x={at(from).x + NW + 24} y={at(from).y + NH / 2 + dy}>
                 ∅
               </text>
             )}
+            {prevTo && <path className="link prev-link" style={{ d: back(from, prevTo) } as React.CSSProperties} markerEnd="url(#arrowhead)" />}
+            {randomTo && <path className="link random-link" style={{ d: arc(from, randomTo) } as React.CSSProperties} markerEnd="url(#arrowhead-extra)" />}
+            {childTo && <path className="link child-link" style={{ d: down(from, childTo) } as React.CSSProperties} markerEnd="url(#arrowhead-extra)" />}
           </g>
         );
       })}
@@ -885,7 +1257,7 @@ export function ListView(p: { layout: ListLayout; step: TraceStep; prev?: TraceS
             <g key={status === 'same' ? 'same' : `${status}-${p.stepKey}`} className={cls('row node', status)}>
               <title>{addr}</title>
               <rect width={NW} height={NH} rx={6} />
-              <text x={NW / 2} y={NH / 2}>{shorten(fmtCell(node.val), 5)}</text>
+              <text x={NW / 2} y={NH / 2}>{shorten(nodeText(node), 5)}</text>
             </g>
           </g>
         );
@@ -1009,7 +1381,7 @@ export function TreeView(p: {
             <g key={status === 'same' ? 'same' : `${status}-${p.stepKey}`} className={cls('row tnode', status, visited && 'visited', onPath.has(a) && 'on-path', current.has(a) && 'current')}>
               <title>{a}</title>
               <circle r={TR} />
-              <text>{shorten(fmtCell(node.val), 4)}</text>
+              <text>{shorten(nodeText(node), 4)}</text>
             </g>
           </g>
         );
@@ -1033,7 +1405,7 @@ export function TreeView(p: {
 /** Short text for a variable's value in call summaries: `→3` for a node, `[1,2]` for a short array, `[12]` (length) for a long one. */
 function argText(x: Json, heap: TraceStep['heap']): string {
   const node = isPtr(x) ? heap?.[x.$ptr] : undefined;
-  if (node) return `→${fmtCell(node.val)}`;
+  if (node) return `→${nodeText(node)}`;
   if (Array.isArray(x)) {
     const full = JSON.stringify(x);
     return x.length <= 6 && full.length <= 24 && x.every((e) => e === null || typeof e !== 'object') ? full : `[${x.length}]`;

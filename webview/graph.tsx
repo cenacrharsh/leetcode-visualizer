@@ -4,7 +4,7 @@
 // the current node, and arrays like dist / indegree shown as badges.
 import { useId } from 'react';
 import type { HeapNode, Json, TraceStep, TraceVar, VizHints } from '../src/types';
-import { clamp, cls, fmtCell, isGraphNode, isMap, isSet, pointerVars, ptrAddr } from './renderers';
+import { clamp, cls, fmtCell, isGraphNode, isMap, isSet, nodeText, pointerVars, ptrAddr } from './renderers';
 
 interface Edge {
   u: string;
@@ -70,7 +70,7 @@ function graphFromVar(v: TraceVar): { n: number; edges: Edge[]; priority: number
 }
 
 /** Deterministic force-directed layout (Fruchterman–Reingold), started from a circle. */
-function forceLayout(ids: string[], edges: Edge[]) {
+export function forceLayout(ids: string[], edges: Edge[]) {
   const N = ids.length;
   const width = clamp(180 + N * 34, 240, 680);
   const height = clamp(150 + N * 22, 190, 440);
@@ -145,7 +145,7 @@ export function buildGraph(steps: TraceStep[]): GraphModel | undefined {
     }
     const directed = !edges.every((e) => seen.has(`${e.v}>${e.u}`));
     const shown = directed ? edges : edges.filter((e) => e.u < e.v);
-    return { kind: 'heap', nodes: ids, label: new Map(ids.map((a) => [a, fmtCell(heapNodes.get(a)!.val)])), edges: shown, directed, ...forceLayout(ids, shown) };
+    return { kind: 'heap', nodes: ids, label: new Map(ids.map((a) => [a, nodeText(heapNodes.get(a)!)])), edges: shown, directed, ...forceLayout(ids, shown) };
   }
 
   // index graphs: pick the most graph-like variable name, then its fullest version

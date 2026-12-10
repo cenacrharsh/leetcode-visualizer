@@ -34,7 +34,7 @@ That produces `leetcode-visualizer-0.0.1.vsix`. In VS Code: Extensions view → 
 3. Optional: the expected outputs, one line per test case, e.g. `[0,1]`.
 4. **▶ Run & Record**. Each test case gets a ✅/❌ tab, and the first failing one opens automatically. Step with ◀ ▶ (or ← → keys), drag the slider, or press ▷ / Space to play.
 
-Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, `ListNode*` inputs (`head = [1,2,3]`, plus LeetCode's `pos = 1` for cycle problems), and `TreeNode*` inputs in level order (`root = [3,9,20,null,null,15,7]`), vectors of them (`lists = [[1,4,5],[1,3,4]]` for `vector<ListNode*>`), and Clone Graph's `Node*` (`adjList = [[2,4],[1,3],…]`, printed back the same way). In problems like Lowest Common Ancestor, `p = 5` means the node with value 5. Any return type: a returned list prints as `[1,2,3]`, a tree in level order, and a node of the input tree as its value.
+Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, `ListNode*` inputs (`head = [1,2,3]`, plus LeetCode's `pos = 1` for cycle problems), and `TreeNode*` inputs in level order (`root = [3,9,20,null,null,15,7]`), vectors of them (`lists = [[1,4,5],[1,3,4]]` for `vector<ListNode*>`), Clone Graph's `Node*` (`adjList = [[2,4],[1,3],…]`, printed back the same way), Copy List with Random Pointer's `Node*` (`head = [[7,null],[13,0],…]`), and Flatten a Multilevel Doubly Linked List's `Node*` (`head = [1,2,3,null,4]`, LeetCode's level format). Which `Node` is meant comes from the code: `->random`, `->child`, or else a graph. In problems like Lowest Common Ancestor, `p = 5` means the node with value 5. Any return type: a returned list prints as `[1,2,3]`, a tree in level order, and a node of the input tree as its value.
 Inside the solution, everything is recorded. These get a visual view:
 
 | Structure | View |
@@ -50,7 +50,12 @@ Inside the solution, everything is recorded. These get a visual view:
 | `priority_queue` (any comparator) | The heap as a **binary tree** (root labelled `top`) plus its array. After a push / pop, elements slide from their old slot, so you see the sift-up / sift-down. Heaps of node pointers show node values. |
 | Graphs: an adjacency list (`adj` / `graph`, also weighted `(to, w)` pairs or a map of lists), an edge list (`edges` / `prerequisites` / `times`), an adjacency matrix (`isConnected` / `matrix`), or `Node*` with `neighbors` | A **graph** section, laid out once per test case (force-directed), with arrows for directed edges and weights on edges. Each step shows the **current node** (`node` / `u` / `cur` / `course`, or a recursive DFS's node parameter), the **edge to the neighbor** being looked at (`v` / `next` / `nei` …), the **frontier** (nodes in a queue / stack / Dijkstra heap of `(dist, node)`), **visited** nodes (`visited` / `seen` / `state` arrays or sets), and **badges** from arrays like `dist` / `indegree` / `parent` (`∞` for `INT_MAX`). |
 | Grid BFS (Rotting Oranges, islands) | Cells currently in a queue / stack of `(row, col)` pairs get a dashed frontier ring. |
-| Linked lists (`ListNode*`, or any struct with `val` + `next`) | Nodes and `next` arrows. Each node keeps its position for the whole run, so relinking shows as arrows moving. Pointer variables (`prev`, `curr`, `slow`, `fast`, `dummy`, …) are labels above their node, and `nullptr` has a `∅` slot. Cycles are drawn as an arrow back. |
+| Linked lists (`ListNode*`, or any struct with `val` + `next`) | Nodes and `next` arrows. Each node keeps its position for the whole run, so relinking shows as arrows moving. Pointer variables (`prev`, `curr`, `slow`, `fast`, `dummy`, …) are labels above their node, and `nullptr` has a `∅` slot. Cycles are drawn as an arrow back. Nodes with a `prev` get a second, fainter arrow below; `random` pointers are dashed arcs over the row; a `child` list hangs below its parent node, with a dashed arrow down. |
+| Your own `struct` / `class` (any fields) | By value: `{cost: 3, a: 0, b: 1}`, or field by field when a field is a container (each drawn like a variable). A vector of them is a row of cells like `(3,0,1)` with the field names above. |
+| Pointers to your own structs (tries, custom nodes) | A **trie** (children in a `TrieNode* children[26]` or an `unordered_map<char, TrieNode*>`): each node shows the letter that leads to it, and a node that ends a word (`isEnd`, or a stored `word`) is ringed in green with that word under it (`apple`). Other struct nodes are drawn with their simple fields (`cnt=2`) and links labelled by field name. Laid out as a tree when it is one, so new nodes slide in. Pointer variables are labels, the current one filled, the outer calls' dashed (Word Search II's DFS down the trie). |
+| Union-find (`parent[x] == x` inside a `find`) | Under the `parent` array, the **forest**: each index points up to its parent, roots at the top, laid out again each step, so `union` and path compression show as nodes moving. `find`'s `x` is highlighted, the outer calls of a recursive `find` are dashed (the path being compressed), and a `rank` / `size` array of the same length appears under the nodes. Works for a `DSU` struct too. |
+| Segment tree (an array indexed as `t[2*i]` and `t[2*i+1]`) | Above the array, the **tree** of the nodes the run uses (1- or 0-indexed), each with its `[l..r]` range (from the `l, r` next to the node index). Nodes read are outlined green, the one written flashes, the current `node` is filled. |
+| Fenwick tree (an index that moves by `i & -i`) | Under the array, one bar per index showing the positions it sums; the bars of the indexes touched this step light up. |
 
 `pair` is shown as two cells (see the roadmap in `BRAINSTORM.md`). Class member variables are shown in every method (marked `· member`). Containers of node pointers (a BFS `queue<TreeNode*>`) show node values (`→9`).
 
@@ -77,6 +82,7 @@ An index outside the array (like `i == n` when a loop ends) is drawn grey and da
 - `// @viz pointers(nums: l, r)`: these variables are the arrows on `nums`
 - `// @viz window(nums: a, b)`: shade `nums[a..b]`
 - `// @viz stack(x)` / `// @viz queue(x)` / `// @viz path(x)` / `// @viz array(x)`: how to draw a vector or string `x`
+- `// @viz forest(x)` / `// @viz segtree(x)` / `// @viz fenwick(x)`: draw an int array `x` as a union-find forest, a segment tree, or a Fenwick tree
 
 **Settings:** `leetcodeViz.stepCap` (default 10000) and `leetcodeViz.timeoutMs` (default 5000).
 
@@ -98,6 +104,6 @@ pasted code ──tree-sitter──▶ instrumented code (+ generated main) ─�
 ```
 
 - `src/instrument.ts` inserts `viz::step(line)` before each statement, plus `viz::Watch` for every variable as it's declared and `viz::Frame` in every function and lambda. Insertions never add lines, so line numbers stay the same as yours.
-- `cpp/viz.hpp` keeps the live call stack and writes one JSON line per step (flushed, so a crash keeps everything up to the crash).
+- `cpp/viz.hpp` keeps the live call stack and writes one JSON line per step (flushed, so a crash keeps everything up to the crash). C++17 has no reflection, so the instrumenter also adds a `viz_fields()` method to each of your structs (on the closing brace's line) that lists its fields for printing.
 - `src/runner.ts` compiles with `-std=c++17` and libc++ hardening (out-of-bounds `[]` becomes a clear error), runs with a step cap and a timeout, and reads the trace.
 - `webview/index.tsx` is the React + SVG panel.

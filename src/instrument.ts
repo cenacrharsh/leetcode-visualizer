@@ -333,7 +333,11 @@ export interface Param {
 
 const isListParam = (p: Param) => p.pointer && p.type === 'ListNode';
 const isTreeParam = (p: Param) => p.pointer && p.type === 'TreeNode';
-const isGraphParam = (p: Param) => p.pointer && p.type === 'Node';
+const isNodeParam = (p: Param) => p.pointer && p.type === 'Node';
+
+/** Which LeetCode `Node` the code means, from the links it uses: Clone Graph's, Copy List with Random Pointer's, or Flatten a Multilevel List's. */
+type NodeKind = 'graph' | 'random' | 'multilevel';
+const nodeKindOf = (code: string): NodeKind => (/(->|\.)\s*random\b/.test(code) ? 'random' : /(->|\.)\s*child\b/.test(code) ? 'multilevel' : 'graph');
 
 /** LeetCode's cycle problems give `pos = k` (the node the tail links back to) next to the list. */
 const withPos = (params: Param[]): Param[] =>
@@ -388,9 +392,19 @@ const classesIn = (root: Node) =>
       .map((c) => [c!.childForFieldName('name')!.text, c!] as const),
   );
 
+/** The method LeetCode calls: a public one that no other method calls (helpers like `find` may also be public and come first). */
 function findSolutionMethod(cls: Node): MethodInfo {
   const methods = classMethods(cls).filter((m) => m.info.name !== 'Solution' && !m.info.name.startsWith('~'));
-  const pick = methods.find((m) => m.isPublic) ?? methods[0];
+  const calledByOthers = new Set<string>();
+  for (const fn of cls.childForFieldName('body')?.namedChildren ?? []) {
+    if (fn?.type !== 'function_definition') continue;
+    const own = functionDeclarator(fn.childForFieldName('declarator'))?.childForFieldName('declarator')?.text;
+    for (const call of fn.descendantsOfType('call_expression')) {
+      const callee = call?.childForFieldName('function')?.text.replace(/^this->/, '');
+      if (callee && callee !== own) calledByOthers.add(callee);
+    }
+  }
+  const pick = methods.find((m) => m.isPublic && !calledByOthers.has(m.info.name)) ?? methods.find((m) => m.isPublic) ?? methods[0];
   if (!pick) throw new UserError('parse', 'Found `class Solution`, but no method to call in it.');
   return pick.info;
 }
@@ -540,9 +554,16 @@ function treeInit(v: Json, what: string): string {
   return `{${v.map((x) => (x === null ? 'LLONG_MIN' : String(x))).join(',')}}`;
 }
 
+/** Copy List with Random Pointer's input `[[7,null],[13,0],...]`: [val, index of random or null] per node. */
+function randomListInit(v: Json, what: string): string {
+  const ok = Array.isArray(v) && v.every((x) => Array.isArray(x) && x.length === 2 && typeof x[0] === 'number' && (x[1] === null || typeof x[1] === 'number'));
+  if (!ok) throw new UserError('input', `\`${what}\` should be a list of [val, random_index] pairs, like [[7,null],[13,0]].`);
+  return `{${(v as Json[][]).map(([val, r]) => `{${val},${r === null ? 'LLONG_MIN' : r}}`).join(',')}}`;
+}
+
 /** main(): runs test case `argv[1]` (one process per case, so each gets its own trace). */
-function harness(method: MethodInfo, cases: TestCase[]): string {
-  const ptr = method.params.find((p) => p.pointer && !isListParam(p) && !isTreeParam(p) && !isGraphParam(p));
+function harness(method: MethodInfo, cases: TestCase[], nodeKind: NodeKind): string {
+  const ptr = method.params.find((p) => p.pointer && !isListParam(p) && !isTreeParam(p) && !isNodeParam(p));
   if (ptr) throw new UserError('input', `Pointer parameters (\`${ptr.type}*\`) are not supported yet.`);
   const call = `viz_sol.${method.name}(${method.params.map((_, i) => `viz_a${i}`).join(', ')})`;
   const lines: string[] = [];
@@ -577,7 +598,44 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
       '}',
     );
   }
-  if (method.params.some(isGraphParam)) {
+  if (method.params.some(isNodeParam) && nodeKind === 'random') {
+    lines.push(
+      'static Node* viz_random_list(const std::vector<std::vector<long long>>& v) {',
+      '  std::vector<Node*> nodes;',
+      '  for (auto& x : v) nodes.push_back(new Node((int)x[0]));',
+      '  for (size_t i = 0; i < nodes.size(); i++) {',
+      '    if (i + 1 < nodes.size()) nodes[i]->next = nodes[i + 1];',
+      '    if (v[i][1] != LLONG_MIN && v[i][1] >= 0 && v[i][1] < (long long)nodes.size()) nodes[i]->random = nodes[v[i][1]];',
+      '  }',
+      '  return nodes.empty() ? nullptr : nodes[0];',
+      '}',
+    );
+  }
+  if (method.params.some(isNodeParam) && nodeKind === 'multilevel') {
+    // LeetCode's multilevel serialization: levels end with null; k leading nulls on a level attach it to node k of the level above
+    lines.push(
+      'static Node* viz_multilevel(const std::vector<long long>& v) {',
+      '  Node* head = nullptr; std::vector<Node*> above; size_t i = 0;',
+      '  while (i < v.size()) {',
+      '    size_t skip = 0;',
+      '    if (head) while (i < v.size() && v[i] == LLONG_MIN) { skip++; i++; }',
+      '    std::vector<Node*> level;',
+      '    for (; i < v.size() && v[i] != LLONG_MIN; i++) {',
+      '      Node* n = new Node(); n->val = (int)v[i]; n->prev = n->next = n->child = nullptr;',
+      '      if (!level.empty()) { level.back()->next = n; n->prev = level.back(); }',
+      '      level.push_back(n);',
+      '    }',
+      '    i++; // the null that ends the level',
+      '    if (level.empty()) continue;',
+      '    if (!head) head = level[0];',
+      '    else if (skip < above.size()) above[skip]->child = level[0];',
+      '    above = level;',
+      '  }',
+      '  return head;',
+      '}',
+    );
+  }
+  if (method.params.some(isNodeParam) && nodeKind === 'graph') {
     // Clone Graph's adjList [[2,4],[1,3],...]: node i+1's neighbors (1-indexed values); returns node 1
     lines.push(
       'static Node* viz_graph(const std::vector<std::vector<int>>& adj) {',
@@ -604,7 +662,11 @@ function harness(method: MethodInfo, cases: TestCase[]): string {
         } else if (isTreeParam(p) && typeof c.args[i] === 'number' && firstTree >= 0) {
           lines.push(`    TreeNode* viz_a${i} = viz_find(viz_a${firstTree}, ${c.args[i]});`);
           nodeRefs = true;
-        } else if (isGraphParam(p)) {
+        } else if (isNodeParam(p) && nodeKind === 'random') {
+          lines.push(`    Node* viz_a${i} = viz_random_list(${randomListInit(c.args[i], p.name)});`);
+        } else if (isNodeParam(p) && nodeKind === 'multilevel') {
+          lines.push(`    Node* viz_a${i} = viz_multilevel(${treeInit(c.args[i], p.name)});`);
+        } else if (isNodeParam(p)) {
           lines.push(`    Node* viz_a${i} = viz_graph(${toCpp(c.args[i], 'vector<vector<int>>', p.name)});`);
         } else if (isTreeParam(p)) {
           lines.push(`    TreeNode* viz_a${i} = viz_tree(${treeInit(c.args[i], p.name)});`);
@@ -657,7 +719,8 @@ function designHarness(classes: Map<string, Node>, cases: TestCase[]): string {
       const clsName = ops[0] as string;
       const cls = classes.get(clsName);
       if (!cls) throw new UserError('input', `The first operation should be the class to create; there is no class \`${clsName}\` in the code.`);
-      const methods = new Map(classMethods(cls).map((m) => [m.info.name, m.info]));
+      // public methods last, so an operation calls the public overload (`update(i, val)`, not a private `update(node, l, r, ...)`)
+      const methods = new Map(classMethods(cls).sort((a, b) => Number(a.isPublic) - Number(b.isPublic)).map((m) => [m.info.name, m.info]));
       const ctor = methods.get(clsName) ?? { name: clsName, returnType: '', params: [] };
 
       lines.push(`  case ${k}: {`);
@@ -720,6 +783,31 @@ function instrumentAccesses(rw: Rewriter, root: Node) {
   }
 }
 
+/**
+ * C++17 has no reflection, so each struct/class in the pasted code (except Solution) gets a generated
+ * `viz_fields` method listing its data members; viz.hpp uses it to print the struct and to follow pointers to it.
+ * Inserted just before the closing brace, on the same line.
+ */
+function addFieldPrinters(rw: Rewriter, root: Node) {
+  for (const cls of root.descendantsOfType(['class_specifier', 'struct_specifier'])) {
+    const name = cls?.childForFieldName('name');
+    const body = cls?.childForFieldName('body');
+    if (!cls || !name || !body || name.text === 'Solution' || name.type !== 'type_identifier') continue;
+    const fields: string[] = [];
+    for (const f of body.namedChildren) {
+      if (f?.type !== 'field_declaration') continue;
+      if (f.namedChildren.some((c) => (c?.type === 'storage_class_specifier' && c.text === 'static') || c?.type === 'bitfield_clause')) continue;
+      for (const d of f.childrenForFieldName('declarator')) {
+        if (!d || functionDeclarator(d)) continue;
+        fields.push(...declaredNames(d));
+      }
+    }
+    if (fields.length === 0) continue; // e.g. a comparator struct
+    const calls = fields.map((n) => `viz_s(${cppString(n)}, ${n}); `).join('');
+    rw.insert(body.endIndex - 1, ` public: void viz_fields(viz::Fields& viz_s) const { viz_s.type(${cppString(name.text)}); ${calls}} `);
+  }
+}
+
 /** Watches for a class's data members, added to each of its methods' frames. */
 function memberWatches(ins: Instrumenter, cls: Node, inStaticMethod: boolean): string {
   let out = '';
@@ -756,15 +844,16 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   // `class Solution` → call its method; otherwise it's a design problem (MinStack, LRUCache, ...).
   const classes = classesIn(root);
   const solution = classes.get('Solution');
+  const nodeKind = nodeKindOf(code);
   let main: string;
   let cases: TestCase[];
   if (solution) {
     const method = findSolutionMethod(solution);
-    const graphParam = method.params.find(isGraphParam);
+    const graphParam = nodeKind === 'graph' ? method.params.find(isNodeParam) : undefined;
     // LeetCode labels Clone Graph's input `adjList = …`, but the parameter is usually `node`
     const text = graphParam ? input.replace(/(^|[\n,])\s*adjList\s*=/g, `$1${graphParam.name} =`) : input;
     cases = parseCases(text, withPos(method.params));
-    main = harness(method, cases);
+    main = harness(method, cases, nodeKind);
   } else {
     if (classes.size === 0) throw new UserError('parse', 'Could not find `class Solution` (or a design-problem class) in the pasted code.');
     const designParams: Param[] = ['operations', 'arguments'].map((name) => ({ name, type: '', pointer: false }));
@@ -784,10 +873,11 @@ export async function prepare(code: string, input: string, wasmDir: string): Pro
   }
 
   instrumentAccesses(ins.rw, root);
+  addFieldPrinters(ins.rw, root);
 
   const defines = [];
   const usesNode = root.descendantsOfType('type_identifier').some((t) => t?.text === 'Node');
-  if (usesNode && !classes.has('Node')) defines.push('VIZ_DEFINE_GRAPH_NODE');
+  if (usesNode && !classes.has('Node')) defines.push({ graph: 'VIZ_DEFINE_GRAPH_NODE', random: 'VIZ_DEFINE_RANDOM_NODE', multilevel: 'VIZ_DEFINE_MULTILEVEL_NODE' }[nodeKind]);
   if (classes.has('ListNode')) defines.push('VIZ_USER_LISTNODE');
   if (classes.has('TreeNode')) defines.push('VIZ_USER_TREENODE');
 
@@ -823,6 +913,54 @@ function recursiveBodies(root: Node): Node[] {
     const self = params[0] ? declaredNames(params[0].childForFieldName('declarator'))[0] : undefined;
     if ((name !== 'lambda' && callsItself(body, name)) || (self && callsItself(body, self))) out.push(body!);
   }
+  return out;
+}
+
+const FIND_NAME = /find|root|leader|anc|get|par/i;
+const PARENT_NAME = /^(parent|parents|par|p|fa|root|roots|uf|dsu|boss|leader|link|up)$/i;
+
+/**
+ * Arrays used as trees:
+ * - forest (union-find): `parent[x] == x` / `x != parent[x]` inside a find-like function, or on a parent-like name
+ * - segtree: subscripted both as `t[2 * i]` (or `i << 1`) and `t[2 * i + 1]` / `t[2 * i + 2]` (or `i << 1 | 1`)
+ * - fenwick: subscripted by a variable that moves by its lowest bit (`i += i & -i`)
+ */
+function treeArrays(root: Node): Record<string, 'forest' | 'segtree' | 'fenwick'> {
+  const out: Record<string, 'forest' | 'segtree' | 'fenwick'> = {};
+  const fns: { name: string; body: Node }[] = [];
+  for (const fn of root.descendantsOfType('function_definition')) {
+    const name = functionDeclarator(fn?.childForFieldName('declarator') ?? null)?.childForFieldName('declarator')?.text ?? '';
+    const body = fn?.childForFieldName('body');
+    if (body) fns.push({ name, body });
+  }
+  for (const lambda of root.descendantsOfType('lambda_expression')) {
+    const body = lambda?.childForFieldName('body');
+    if (lambda && body) fns.push({ name: lambdaName(lambda), body });
+  }
+  for (const { name, body } of fns) {
+    const text = body.text;
+    for (const m of text.matchAll(/\b(\w+)\s*\[\s*(\w+)\s*\]\s*[!=]=\s*(\w+)\b(?=\s*[)&|;?:,])|\b(\w+)\s*[!=]=\s*(\w+)\s*\[\s*(\w+)\s*\](?=\s*[)&|;?:,])/g)) {
+      const [arr, idx, other] = m[1] ? [m[1], m[2], m[3]] : [m[5], m[6], m[4]];
+      if (idx === other && (FIND_NAME.test(name) || PARENT_NAME.test(arr))) out[arr] = 'forest';
+    }
+    for (const m of text.matchAll(/\b(\w+)\s*([+-]=|=\s*\1\s*[+-])\s*\(?\s*\1\s*&\s*\(?\s*-\s*\1\b/g)) {
+      for (const sub of body.descendantsOfType('subscript_expression')) {
+        const arr = sub?.childForFieldName('argument');
+        const idx = sub?.childForFieldName('indices')?.namedChildren[0];
+        if (arr?.type === 'identifier' && idx?.type === 'identifier' && idx.text === m[1]) out[arr.text] = 'fenwick';
+      }
+    }
+  }
+  const left = new Map<string, boolean>();
+  const right = new Map<string, boolean>();
+  for (const sub of root.descendantsOfType('subscript_expression')) {
+    const arr = sub?.childForFieldName('argument');
+    const idx = sub?.childForFieldName('indices')?.namedChildren[0]?.text.replace(/\s+/g, '');
+    if (arr?.type !== 'identifier' || !idx) continue;
+    if (/^(2\*\w+|\w+\*2|\(?\w+<<1\)?)$/.test(idx)) left.set(arr.text, true);
+    if (/^(2\*\w+\+[12]|\w+\*2\+[12]|\(?\w+<<1\)?[|+]1)$/.test(idx)) right.set(arr.text, true);
+  }
+  for (const arr of left.keys()) if (right.has(arr) && !out[arr]) out[arr] = 'segtree';
   return out;
 }
 
@@ -925,6 +1063,7 @@ function inferHints(root: Node, code: string): VizHints {
   for (const [name, methods] of Object.entries(methodsOn)) {
     if (methods.has('pop_back') && !subscripted.has(name)) kinds[name] = inRecursion.has(name) ? 'path' : 'stack';
   }
+  for (const [name, kind] of Object.entries(treeArrays(root))) kinds[name] = kind;
 
   const hints: VizHints = {
     pointers: Object.fromEntries(Object.entries(pointers).map(([k, v]) => [k, [...v]])),
@@ -940,7 +1079,7 @@ function inferHints(root: Node, code: string): VizHints {
     hints.windows[m[1]] = [m[2], m[3]];
     hints.pointers[m[1]] = [...new Set([...(hints.pointers[m[1]] ?? []), m[2], m[3]])];
   }
-  for (const m of code.matchAll(/@viz\s+(stack|queue|path|array)\(\s*(\w+)\s*\)/g)) {
+  for (const m of code.matchAll(/@viz\s+(stack|queue|path|array|forest|segtree|fenwick)\(\s*(\w+)\s*\)/g)) {
     hints.kinds[m[2]] = m[1] as VizHints['kinds'][string];
   }
   return hints;

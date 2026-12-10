@@ -20,12 +20,21 @@ export interface PtrJson {
   bad?: true;
 }
 
-/** A linked node: a list node (`val` + `next`) or a tree node (`val` + `left` + `right`), LeetCode's or the user's own. */
+/**
+ * A node in the heap model: a list node (`val` + `next`, maybe `prev` / `random` / `child`), a tree node
+ * (`val` + `left` + `right`), a graph node (`val` + `neighbors`), LeetCode's or the user's own; or any other
+ * struct of the pasted code reached through a pointer (`$struct` + its fields `f`: trie nodes, custom nodes).
+ */
 export interface HeapNode {
-  val: Json;
+  val?: Json;
   next?: Json; // PtrJson or null
   left?: Json;
   right?: Json;
+  prev?: Json;
+  random?: Json;
+  child?: Json;
+  $struct?: string;
+  f?: { [field: string]: Json };
 }
 
 export interface TraceStep {
@@ -58,7 +67,7 @@ export interface VizHints {
   pointers: Record<string, string[]>; // array -> index variables drawn as arrows on it
   cursors: Record<string, [string, string][]>; // 2D grid -> (row var, col var) pairs drawn as cell cursors
   windows: Record<string, [string, string]>; // array -> window bounds from `// @viz window(arr: a, b)`
-  kinds: Record<string, 'stack' | 'queue' | 'path' | 'array'>; // plain vectors/strings to draw as a stack, queue or backtracking path (or force array)
+  kinds: Record<string, 'stack' | 'queue' | 'path' | 'array' | 'forest' | 'segtree' | 'fenwick'>; // plain vectors/strings to draw as a stack, queue or backtracking path (or force array); int arrays that are trees: union-find, segment tree, Fenwick
   stores: Record<string, string[]>; // container -> arrays its elements are indexes into (`temps[st.top()]`)
 }
 

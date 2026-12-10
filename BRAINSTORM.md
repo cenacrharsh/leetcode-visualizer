@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–10 built (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8 and [§21](#21-phase-9-status-2026-12-09) for Phase 9 and [§22](#22-phase-10-status-2026-12-09) for Phase 10.
+> Status: **Phases 0–11 built: the whole visualization track (no AI yet)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 and [§23](#23-phase-11-status-2026-12-10) for Phase 11.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -511,7 +511,6 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G17 | Merge-style problems: arrows between rows cross and get busy | P5 | 🔴 open: smarter row ordering |
 | G18 | Nodes that are static/global, or live inside a container (`vector<ListNode> pool`), aren't followed (the readable-pointer check only accepts stack + heap-block starts) | P5 | 🔴 open |
 | G19 | LeetCode's `pos` for cycles works with `name = value` input only, not one-value-per-line | P5 | 🔴 open (small) |
-| G20 | `Node` with `random` / `child` pointers (Copy List with Random Pointer, Flatten a Multilevel List) isn't drawn (`neighbors` graphs are, since P10) | P5 | 🟡 Phase 11 (custom structs) |
 | G21 | Tree layout uses in-order spacing (wide trees get wide), not Reingold–Tilford | P6 | 🔴 open (fine at LeetCode sizes) |
 | G22 | "Visited" tree nodes = those the innermost call pointed at, so iterative traversals with an explicit stack show only what their pointer variables touched | P6 | 🔴 open |
 | G23 | A tree built bottom-up (Build Tree from Preorder/Inorder) shows as separate small trees until linked | P6 | 🔴 open |
@@ -536,6 +535,16 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G44 | Frontier pairs are read as `(dist, node)` in a heap and `(node, …)` in a queue / stack; other layouts mark the wrong element | P10 | 🔴 open |
 | G45 | Graph layout is computed once from the fullest version of the graph; very large graphs (60+ nodes) get cramped | P10 | 🔴 open (fine at LeetCode sizes) |
 | G46 | Out-of-bounds grid cursor labels (`nr,nc=0,-1`) overlap neighbouring cells | P10 | 🔴 open (small) |
+| G47 | A struct field pointing to a struct declared **later** in the code (`struct A { B* b; }; struct B {…};`) prints as a raw address: when A's printer is compiled, B is still incomplete | P11 | 🔴 open (rare) |
+| G48 | Bit-fields and static members aren't printed; an anonymous struct/union member prints as `‹unprintable›` | P11 | 🔴 open (rare) |
+| G49 | List / tree / graph nodes print only their links and `val`: other fields of the user's own node (LRU Cache's `key` in a `DLinkedNode`) aren't shown | P11 | 🔴 open: print the remaining simple fields under the node |
+| G50 | `Node` with `left` + `right` + `next` (Populating Next Right Pointers) is drawn as a plain tree without its `next` links, and a `Node*` input is assumed to be a graph / random list / multilevel list (no input builder for it) | P11 | 🔴 open |
+| G51 | Union-find is found by `p[x] == x` / `x != p[x]` in a find-like function (or on a parent-like name). Size-encoded DSUs (`parent[x] < 0` for roots) need `// @viz forest(parent)`. Index 0 of a 1-indexed DSU is drawn as a lonely root | P11 | 🔴 open |
+| G52 | Segment tree ranges come from an `l, r`-like pair next to the node index, so iterative (bottom-up) trees show `#i` instead. A node the run never reads or changes is hidden (an all-zero part of a tree that's never touched) | P11 | 🔴 open (fine for the usual recursive tree) |
+| G53 | Fenwick trees: only the coverage bars (touched ones lit); the 0-indexed variant (`i | (i + 1)`, `(i & (i + 1)) - 1`) isn't detected | P11 | 🔴 open: `// @viz fenwick(x)` works for the bars |
+| G54 | Struct nodes that don't form a tree (a node with two incoming links) get a force layout recomputed every step, so nodes can jump while stepping | P11 | 🔴 open: lay out once per case, like graphs |
+| G55 | Tries built on index arrays (`int trie[N][26]`, `vector<array<int, 26>>`) are drawn as grids, not as a trie | P11 | 🔴 open |
+| G56 | List view: `random` arcs and pointer labels share the space above a row and can overlap; after flattening a multilevel list, the `next` arrows between rows get busy (positions stay fixed for the run) | P11 | 🔴 open (small) |
 
 ### Resolved
 | # | Gap | From | Fixed in |
@@ -561,6 +570,11 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | R19 | Graphs weren't drawn at all, including `Node*` with `neighbors` (part of G20) | P5 | ✅ P10: graph section for adjacency lists / matrices / edge lists / `Node*` graphs |
 | R20 | `T x(name);` (e.g. `vector<vector<int>> adj(numCourses);`) was never watched: C++'s "most vexing parse" makes it look like a function declaration. Present since P0 | P0 | ✅ P10: a local "declaration" whose parameters are bare names is treated as a construction |
 | R21 | Returned node pointers showed as addresses (`→@ec00`) in the recursion tree and as raw JSON in the `↩ returns` badge | P7 | ✅ P10: resolved to the node's value through the heap |
+| R22 | `Node` with `random` / `child` pointers (Copy List with Random Pointer, Flatten a Multilevel List) wasn't drawn or accepted as input (was G20) | P5 | ✅ P11: `random` arcs, `child` links, `prev` arrows; LeetCode's input formats and output for both |
+| R23 | The method to call was the first public one, so a public helper written first (`find` before `findRedundantConnection`) was called instead | P0 | ✅ P11: a public method no other method calls |
+| R24 | Design problems: with an overloaded method (a private recursive `update(node, l, r, …)` and the public `update(i, val)`), an operation could call the private one | P4 | ✅ P11: public overloads win |
+| R25 | Array cells were a fixed 44px wide, so longer values (words in a `vector<string>`, struct cells) spilled out of their cell | P1 | ✅ P11: cells as wide as the widest value (up to 140px) |
+| R26 | Pointer labels and highlights used the theme's `focusBorder` colour, which some themes (Harsh's dark blue) make dark navy, so labels like `root, node` nearly vanished | P1 (Harsh's test) | ✅ P11: the accent is the theme's link colour (always readable on the background), with a background halo behind struct-node labels |
 
 ## 19. Phase 7 status (2026-12-08)
 
@@ -638,6 +652,51 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 - **Starter example:** Course Schedule.
 - **Backlog:** R19–R21 added; G20 narrowed to `random` / `child` pointers (Phase 11). New gaps G42–G46.
 ---
+
+## 23. Phase 11 status (2026-12-10)
+
+**Built:** custom structs, tries, union-find, segment trees, Fenwick trees, and the last linked-list variants. This completes the visualization track (§9.1).
+
+- **Struct printing:** C++17 has no reflection, so the instrumenter adds `public: void viz_fields(viz::Fields& s) const { s.type("Edge"); s("cost", cost); … }` to every struct/class in the pasted code (except `Solution`), on the closing brace's line. `viz.hpp` uses it:
+  - a struct value is written as `{"$struct": "Edge", "f": {…}}`
+  - a pointer to one joins the heap model like a list node
+  - static members and bit-fields are skipped; a struct with no fields (a comparator) gets nothing
+- **Struct values:** simple ones inline (`{cost: 3, a: 0, b: 1}`); otherwise field by field, each through the normal views (so a `DSU`'s `.parent` gets its forest). A vector of structs is a row of `(3,0,1)` cells with the field names above it. Cells now widen to fit their values (R25).
+- **Struct nodes (tries):** a section with every struct node reached through a pointer.
+  - **Trie look** (after Harsh's test: empty pills with letters on the links were hard to read): when every link comes from one children array / map, each node shows the letter leading to it, and a node ending a word (a true flag or a non-empty string field) is ringed green with the word spelled from the root under it (`apple`). Links are plain lines.
+  - **Other struct nodes:** pills with their simple fields; links are labelled by field name, slot, or map key.
+  - **Layout:** a tree layout per step when it is a tree, so inserted nodes slide in; otherwise force-directed.
+  - **Nodes** show their simple fields (true flags by name, non-empty strings, numbers); a node with a true flag (`isEnd`) is ringed.
+  - **Pointer variables** are labels. The innermost call's non-member pointers are "current" and outer calls' pointers are dashed, so Word Search II's DFS shows its path down the trie.
+- **Union-find:** an int array compared as `p[x] == x` / `x != p[x]` in a find-like function (or on a parent-like name) is kind `forest`.
+  - **Forest:** drawn under the array, with each index pointing to its parent and roots on top. It is laid out per step, so `union` and path compression animate.
+  - **Highlights:** `find`'s `x` is current, and the outer calls of a recursive `find` are dashed (the compression path). A `rank` / `size` array of the same length is shown as badges.
+  - **Detected through** members (`find` as a method), lambdas, and a `DSU` struct's `.parent`.
+- **Segment tree:** an array subscripted both as `t[2*i]` (or `i << 1`) and `t[2*i+1]` / `t[2*i+2]` is kind `segtree`.
+  - **Drawing:** a tree above the array. Only nodes the run reads or changes (over the whole case) are drawn, and the root is 1 or 0, whichever is used.
+  - **Ranges:** each node gets its `[l..r]`, taken from any frame holding the node index next to an `l, r`-like pair.
+  - **Highlights:** reads are outlined, writes flash, and `node` is filled.
+- **Fenwick tree:** an index that moves by `i & -i` (`i += i & -i`, `i -= i & -i`) makes the arrays it subscripts kind `fenwick`. A bar per index shows the positions it covers (a lane per lowbit), and the bars of indexes touched this step light up.
+- **Linked lists (R22):**
+  - **Links:** `prev` (a fainter arrow below `next`), `random` (dashed arcs over the row), and `child` (a dashed arrow down to the child list, which starts under its parent).
+  - **Layout:** the step that places the nodes is the first one, then the last, then the rest. Nodes created during the run (the copies in Copy List with Random Pointer) are placed as the finished lists.
+  - **`Node` variants:** the one defined is chosen by the links the code uses (`->random`, `->child`, else Clone Graph's).
+  - **Input builders:** `[[val, random_index], …]` and LeetCode's multilevel format.
+  - **Output:** a random list prints as `[[7,null],[13,0],…]`.
+- **Harness fixes:** R23 (the method to call is a public one no other method calls) and R24 (public overloads win in design problems).
+- **Overrides:** `// @viz forest(x)`, `// @viz segtree(x)`, `// @viz fenwick(x)`.
+- **Acceptance:**
+  - Redundant Connection (DSU members + rank)
+  - Implement Trie (design + `TrieNode* children[26]`)
+  - Word Search II (trie + grid DFS)
+  - Range Sum Query – Mutable as a segment tree and as a Fenwick tree
+  - Copy List with Random Pointer
+  - Flatten a Multilevel Doubly Linked List
+  - Min Cost to Connect All Points (`vector<Edge>` + a `DSU` struct)
+
+  All 71 samples pass, and the panel was checked in headless Chrome, including a dark-blue theme with Courier New.
+- **Starter example:** Implement Trie (two cases: LeetCode's `apple`/`app`, and a branching `cat`/`car`/`dog`).
+- **Backlog:** G20 resolved (R22), plus R23–R26. New gaps G47–G56.
 
 ## Q&A notes
 

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CaseResult, Json, RunResult, ToExtension, ToWebview, TraceFrame, TraceStep, TraceVar, VizHints } from '../src/types';
-import { buildCallTree, cls, clamp, firstVisits, fmtCell, frameSummary, hasListNodes, hasTreeNodes, HeapContext, layoutLists, ListView, pointerVars, RecursionTreeView, TreeView, ValueView } from './renderers';
+import { buildCallTree, cls, clamp, firstVisits, fmtCell, frameSummary, hasListNodes, hasTreeNodes, HeapContext, layoutLists, ListView, pointerVars, RecursionTreeView, SegInfoContext, segTreeInfo, TreeView, ValueView } from './renderers';
 import { buildGraph, GraphView } from './graph';
+import { hasStructNodes, StructNodesView, structTitle } from './structures';
 import './style.css';
 
 interface Saved {
@@ -19,33 +20,45 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 
 // The starter example shows off the newest phase's views. Update it at the end of every phase.
-// Phase 10: a graph BFS (Kahn's topological sort): current node, the edge being followed, the queue as frontier, indegree badges.
-const DEFAULT_CODE = `class Solution {
+// Phase 11: a custom struct (TrieNode) drawn as a trie: letters on the links, end-of-word nodes ringed, `node` walking down.
+const DEFAULT_CODE = `struct TrieNode {
+    TrieNode* children[26] = {};
+    bool isEnd = false;
+};
+
+class Trie {
+    TrieNode* root;
 public:
-    bool canFinish(int numCourses, vector<vector<int>>& prerequisites) {
-        vector<vector<int>> adj(numCourses);
-        vector<int> indegree(numCourses, 0);
-        for (auto& p : prerequisites) {
-            adj[p[1]].push_back(p[0]);  // take p[1] before p[0]
-            indegree[p[0]]++;
+    Trie() { root = new TrieNode(); }
+    void insert(string word) {
+        TrieNode* node = root;
+        for (char c : word) {
+            int i = c - 'a';
+            if (!node->children[i]) node->children[i] = new TrieNode();
+            node = node->children[i];
         }
-        queue<int> q;
-        for (int c = 0; c < numCourses; c++) if (indegree[c] == 0) q.push(c);
-        int taken = 0;
-        while (!q.empty()) {
-            int course = q.front();
-            q.pop();
-            taken++;
-            for (int next : adj[course]) {
-                if (--indegree[next] == 0) q.push(next);
-            }
+        node->isEnd = true;
+    }
+    bool search(string word) {
+        TrieNode* node = walk(word);
+        return node && node->isEnd;
+    }
+    bool startsWith(string prefix) { return walk(prefix) != nullptr; }
+private:
+    TrieNode* walk(const string& s) {
+        TrieNode* node = root;
+        for (char c : s) {
+            node = node->children[c - 'a'];
+            if (!node) return nullptr;
         }
-        return taken == numCourses;
+        return node;
     }
 };
 `;
-const DEFAULT_INPUT = 'numCourses = 4, prerequisites = [[1,0],[2,0],[3,1],[3,2]]\nnumCourses = 2, prerequisites = [[1,0],[0,1]]';
-const DEFAULT_EXPECTED = 'true\nfalse';
+const DEFAULT_INPUT =
+  '["Trie","insert","search","search","startsWith","insert","search"]\n[[],["apple"],["apple"],["app"],["app"],["app"],["app"]]\n' +
+  '["Trie","insert","insert","insert","search","startsWith","search"]\n[[],["cat"],["car"],["dog"],["car"],["ca"],["ca"]]';
+const DEFAULT_EXPECTED = '[null,null,true,false,true,null,true]\n[null,null,null,null,true,true,false]';
 
 type Speed = 'slow' | 'normal' | 'fast' | 'off';
 const TRANSITION_MS: Record<Speed, number> = { slow: 700, normal: 350, fast: 150, off: 0 };
@@ -320,6 +333,7 @@ function Canvas(p: CanvasProps) {
   const visits = useMemo(() => firstVisits(p.steps), [p.steps]);
   const calls = useMemo(() => buildCallTree(p.steps, p.hints), [p.steps, p.hints]);
   const graph = useMemo(() => buildGraph(p.steps), [p.steps]);
+  const segInfo = useMemo(() => segTreeInfo(p.steps, p.hints), [p.steps, p.hints]);
   const [expanded, setExpanded] = useState<number[]>([]); // outer frames the user opened
   if (!p.step) return <div className="empty muted">{p.hasRun ? 'No steps were recorded.' : 'Paste a solution and input, then press ▶ Run & Record.'}</div>;
   const step = p.step;
@@ -327,9 +341,11 @@ function Canvas(p: CanvasProps) {
   const active = step.stack.at(-1);
   const showList = hasListNodes(step.heap) || pointerVars(active, 'list', step.heap).length > 0;
   const showTree = hasTreeNodes(step.heap) || pointerVars(active, 'tree', step.heap).length > 0;
+  const showStructs = hasStructNodes(step.heap) || pointerVars(active, 'struct', step.heap).length > 0;
   const toggle = (level: number) => setExpanded((e) => (e.includes(level) ? e.filter((x) => x !== level) : [...e, level]));
   return (
     <HeapContext.Provider value={step.heap}>
+      <SegInfoContext.Provider value={segInfo}>
       <div className="canvas">
         {depth > 1 && (
           <div className="callstack mono small">
@@ -358,6 +374,12 @@ function Canvas(p: CanvasProps) {
           <div className="frame active heap-section">
             <div className="frame-title mono">binary tree</div>
             <TreeView step={step} prev={p.prev} hidden={p.hidden} stepKey={p.stepKey} visits={visits} />
+          </div>
+        )}
+        {showStructs && (
+          <div className="frame active heap-section">
+            <div className="frame-title mono">{structTitle(step.heap)}</div>
+            <StructNodesView step={step} prev={p.prev} hidden={p.hidden} stepKey={p.stepKey} />
           </div>
         )}
         {showList && (
@@ -389,6 +411,7 @@ function Canvas(p: CanvasProps) {
           </div>
         )}
       </div>
+      </SegInfoContext.Provider>
     </HeapContext.Provider>
   );
 }
@@ -417,7 +440,7 @@ function FrameView(p: CanvasProps & { frame: TraceFrame; prevFrame?: TraceFrame;
             <button className={cls('icon', p.pinned.includes(v.n) && 'on')} title="Pin to top" onClick={() => p.onPin(v.n)}>📌</button>
             <button className="icon" title="Hide" onClick={() => p.onHide(v.n)}>✕</button>
           </div>
-          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} prevFrame={p.prevFrame} heap={p.step?.heap} reads={p.active ? p.step?.acc?.filter(([n]) => n === v.n).map(([, k]) => k) : undefined} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
+          <ValueView v={v} prev={prevVars.get(v.n)} frame={p.frame} prevFrame={p.prevFrame} heap={p.step?.heap} reads={p.active ? p.step?.acc?.filter(([n]) => n === v.n).map(([, k]) => k) : undefined} stack={p.step?.stack} hints={p.hints} stepKey={p.stepKey} crashed={p.crashed && p.active} />
         </div>
       ))}
     </div>

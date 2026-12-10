@@ -86,6 +86,40 @@ template <class T>
 struct IsGraphNode<T, std::void_t<decltype(std::declval<T&>().val), decltype(std::declval<T&>().neighbors)>> : std::true_type {};
 template <class T> constexpr bool kIsNode = IsListNode<T>::value || IsTreeNode<T>::value || IsGraphNode<T>::value;
 template <class P> constexpr bool kNodePtr = std::is_pointer_v<P> && kIsNode<std::remove_cv_t<std::remove_pointer_t<P>>>;
+// Extra links some LeetCode nodes have: Copy List with Random Pointer, Flatten a Multilevel Doubly Linked List.
+#define VIZ_HAS_MEMBER(Trait, m)                                       \
+  template <class T, class = void> struct Trait : std::false_type {}; \
+  template <class T> struct Trait<T, std::void_t<decltype(std::declval<T&>().m)>> : std::true_type {};
+VIZ_HAS_MEMBER(HasRandom, random)
+VIZ_HAS_MEMBER(HasChild, child)
+VIZ_HAS_MEMBER(HasPrev, prev)
+
+// ---------- user-defined structs ----------
+// The instrumenter adds `void viz_fields(viz::Fields& s) const { s.type("Edge"); s("u", u); ... }` to each struct
+// in the pasted code (C++17 has no reflection). A struct value is written as {"$struct": "Edge", "f": {"u": 1, ...}};
+// a pointer to one joins the heap model like a list node (tries, custom node types).
+struct Fields {
+  FILE* f;
+  int n = 0;
+  void type(const char* name) { fputs("{\"$struct\":", f); serString(f, name); fputs(",\"f\":{", f); }
+  template <class T> void operator()(const char* name, const T& v) {
+    if (n++) fputc(',', f);
+    serString(f, name);
+    fputc(':', f);
+    ser(f, v);
+  }
+};
+template <class T, class = void> struct HasFields : std::false_type {};
+template <class T>
+struct HasFields<T, std::void_t<decltype(std::declval<const T&>().viz_fields(std::declval<Fields&>()))>> : std::true_type {};
+template <class P> constexpr bool kStructPtr =
+    std::is_pointer_v<P> && !std::is_void_v<std::remove_pointer_t<P>> && HasFields<std::remove_cv_t<std::remove_pointer_t<P>>>::value;
+
+template <class N> void printStruct(FILE* f, const void* p) {
+  Fields s{f};
+  static_cast<const N*>(p)->viz_fields(s);
+  fputs("}}", f);
+}
 
 struct HeapRef {
   const void* p;
@@ -113,16 +147,21 @@ template <class N> void printNode(FILE* f, const void* p) {
     fputs(",\"right\":", f); ser(f, n->right);
   }
   if constexpr (IsGraphNode<N>::value) { fputs(",\"neighbors\":", f); ser(f, n->neighbors); }
+  if constexpr (HasPrev<N>::value) { fputs(",\"prev\":", f); ser(f, n->prev); }
+  if constexpr (HasRandom<N>::value) { fputs(",\"random\":", f); ser(f, n->random); }
+  if constexpr (HasChild<N>::value) { fputs(",\"child\":", f); ser(f, n->child); }
   fputc('}', f);
 }
 
-template <class N> void serNodeRef(FILE* f, const N* n) {
-  if (!n) { fputs("null", f); return; }
-  fprintf(f, "{\"$ptr\":\"%p\"", (const void*)n);
-  if (readable(n)) heapRefs().push_back({n, &printNode<N>});
+/** A pointer to a node (or user struct): {"$ptr": address}, and the node is queued for this step's heap. */
+inline void serRef(FILE* f, const void* p, void (*print)(FILE*, const void*)) {
+  if (!p) { fputs("null", f); return; }
+  fprintf(f, "{\"$ptr\":\"%p\"", p);
+  if (readable(p)) heapRefs().push_back({p, print});
   else fputs(",\"bad\":true", f);
   fputc('}', f);
 }
+template <class N> void serNodeRef(FILE* f, const N* n) { serRef(f, n, &printNode<N>); }
 
 template <class It> void serRange(FILE* f, It b, It e) {
   fputc('[', f);
@@ -160,6 +199,8 @@ template <class T> void ser(FILE* f, const T& v) {
     serNodeRef(f, v);
   } else if constexpr (kIsNode<D>) {  // a node object itself, e.g. `ListNode dummy(0);`
     serNodeRef(f, &v);
+  } else if constexpr (kStructPtr<D>) {
+    serRef(f, v, &printStruct<std::remove_cv_t<std::remove_pointer_t<D>>>);
   } else if constexpr (std::is_pointer_v<D>) {
     if (v) fprintf(f, "\"%p\"", (const void*)v); else fputs("null", f);
   } else if constexpr (std::is_same_v<D, std::vector<bool>>) {
@@ -184,6 +225,8 @@ template <class T> void ser(FILE* f, const T& v) {
     fputc('}', f);
   } else if constexpr (IsIterable<D>::value) {
     serRange(f, std::begin(v), std::end(v));
+  } else if constexpr (HasFields<D>::value) {
+    printStruct<D>(f, &v);
   } else {
     fputs("\"‹unprintable›\"", f);
   }
@@ -396,6 +439,20 @@ template <class T> void serResult(FILE* f, const T& v) {
       fputc(']', f);
     }
     fputc(']', f);
+  } else if constexpr (kNodePtr<D> && HasRandom<std::remove_cv_t<std::remove_pointer_t<D>>>::value) {
+    // Copy List with Random Pointer: [[val, index of random or null], ...]
+    std::vector<D> nodes;
+    for (auto n = v; n && readable(n) && std::find(nodes.begin(), nodes.end(), n) == nodes.end() && nodes.size() < 1000; n = n->next) nodes.push_back(n);
+    fputc('[', f);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+      if (i) fputc(',', f);
+      fputc('[', f);
+      ser(f, nodes[i]->val);
+      auto at = std::find(nodes.begin(), nodes.end(), nodes[i]->random);
+      if (nodes[i]->random && at != nodes.end()) fprintf(f, ",%ld]", (long)(at - nodes.begin()));
+      else fputs(",null]", f);
+    }
+    fputc(']', f);
   } else if constexpr (kNodePtr<D>) {
     fputc('[', f);
     std::vector<const void*> seen;
@@ -471,6 +528,26 @@ class Node {
   Node() : val(0) {}
   Node(int v) : val(v) {}
   Node(int v, std::vector<Node*> nb) : val(v), neighbors(nb) {}
+};
+#endif
+// Copy List with Random Pointer's Node (when the code uses `->random`).
+#ifdef VIZ_DEFINE_RANDOM_NODE
+class Node {
+ public:
+  int val;
+  Node* next;
+  Node* random;
+  Node(int v) : val(v), next(nullptr), random(nullptr) {}
+};
+#endif
+// Flatten a Multilevel Doubly Linked List's Node (when the code uses `->child`).
+#ifdef VIZ_DEFINE_MULTILEVEL_NODE
+class Node {
+ public:
+  int val;
+  Node* prev;
+  Node* next;
+  Node* child;
 };
 #endif
 
