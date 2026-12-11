@@ -46,7 +46,7 @@ export interface TraceStep {
 }
 
 export interface RunError {
-  kind: 'parse' | 'input' | 'compile' | 'runtime' | 'timeout' | 'internal';
+  kind: 'parse' | 'input' | 'compile' | 'runtime' | 'timeout' | 'internal' | 'setup';
   message: string;
   line?: number;
 }

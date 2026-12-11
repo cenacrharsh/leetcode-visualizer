@@ -1,31 +1,31 @@
-# LeetCode Visualizer (POC)
+# LeetCode Visualizer
 
 A VS Code extension: paste a C++ LeetCode solution and its test cases, then dry-run it step by step. You see the current line, the call stack and every variable. Arrays and strings are drawn as cells with index pointers (`l`, `r`, `mid`, …) that slide as they move. Hash maps and sets are drawn as tables whose entries flash when added or updated and are crossed out when erased. Out-of-bounds indexes, crashes and compile errors are pointed out on your own line numbers.
 
 The design and roadmap are in `BRAINSTORM.md`.
 
-## Requirements
+## Install it
 
-- macOS with the Xcode command line tools (`xcode-select --install`), which provide `clang++`
-- Node.js 18+ (only for building from source)
+You need a **Mac** and **VS Code**.
 
-## Run it from source
+1. **A C++ compiler**, once: open Terminal and run `xcode-select --install` (Apple's command line tools). Already have it if `clang++ --version` prints a version.
+2. **The extension:** get the `leetcode-visualizer-0.1.0.vsix` file. In VS Code: Extensions view → `…` menu (top right) → **Install from VSIX…** → pick the file. (Or in Terminal: `code --install-extension leetcode-visualizer-0.1.0.vsix`.)
+3. **Open it:** Command Palette (⇧⌘P) → **"LeetCode Visualizer: Open"**. It starts with an example: press **▶ Run & Record**, then step with ← →.
+4. **Optional, the AI features:** Command Palette → **"LeetCode Visualizer: Set Anthropic API Key"**, with your own key from platform.claude.com (requests are billed to it). Everything else works without a key.
+
+To update, install a newer `.vsix` the same way. If **Run** says "No C++ compiler found", step 1 is missing.
+
+## Build it from source
+
+Needs Node.js 18+.
 
 ```bash
 npm install
-npm run build
+npm run build      # then open this folder in VS Code and press F5: a second window opens with the extension
+npm run package    # makes leetcode-visualizer-<version>.vsix (minified) to share
 ```
 
-Then open this folder in VS Code and press **F5**. A second VS Code window opens; there, run **"LeetCode Visualizer: Open"** from the Command Palette (⇧⌘P).
-
-## Install it as a normal extension (for friends)
-
-```bash
-npm install && npm run build
-npx @vscode/vsce package --no-dependencies --allow-missing-repository
-```
-
-That produces `leetcode-visualizer-0.0.1.vsix`. In VS Code: Extensions view → `…` menu → **Install from VSIX…**
+`npm run package` leaves `dist/` minified; F5 rebuilds it normally.
 
 ## Using it
 
@@ -74,7 +74,7 @@ Inside the solution, everything is recorded. These get a visual view:
 
 Indexes written as `name ± k` (`text2[j - 1]`) become pointers labelled `j-1` at the right cell.
 
-**Comparators aren't traced:** a two-argument lambda that is a single `return` (`sort(…, [](auto& a, auto& b) { return a[0] < b[0]; })`) and `operator()` of comparator structs run without steps, because a sort or heap calls them many times per operation.
+**Comparators aren't traced:** a two-argument lambda whose body is a single `return` (like the one passed to `sort` that does `return a[0] < b[0];`) and `operator()` of comparator structs run without steps, because a sort or heap calls them many times per operation.
 
 **Backtracking:** a `vector`/`string` pushed and popped inside a recursive function is drawn as a horizontal **path** that grows and shrinks (`// @viz path(x)` to force it). A `vector<string>` board (N-Queens) is drawn as a character grid with `board[r][c]` cursors.
 

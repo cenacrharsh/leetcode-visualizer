@@ -72,6 +72,13 @@ export async function runSolution(code: string, input: string, opts: RunOptions)
       ],
       { timeout: 60_000 },
     );
+    // No compiler: macOS without Apple's command line tools has a `clang++` stub that only says "invalid active developer path"
+    if (compile.code !== 0 && /ENOENT|invalid active developer path|missing xcrun|xcode-select/.test(compile.stderr)) {
+      return {
+        ...empty,
+        error: { kind: 'setup', message: "No C++ compiler found. Install Apple's command line tools once: run  xcode-select --install  in a terminal, then press Run again." },
+      };
+    }
     if (compile.code !== 0) {
       const message = compile.stderr.split(dir + path.sep).join('');
       const line = /solution\.cpp:(\d+):\d+: (?:fatal )?error/.exec(message)?.[1];

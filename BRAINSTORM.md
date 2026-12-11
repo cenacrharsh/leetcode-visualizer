@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing), AI-1 (narrator + error explainer) and AI-2 (Find my bug)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0, [§25](#25-ai-1-status-2026-12-10) for AI-1 and [§26](#26-ai-2-status-2026-12-10) for AI-2.
+> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing), AI-1 (narrator + error explainer) and AI-2 (Find my bug). Distribution: a `.vsix` to share**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0, [§25](#25-ai-1-status-2026-12-10) for AI-1, [§26](#26-ai-2-status-2026-12-10) for AI-2 and [§27](#27-distribution-status-2026-12-11) for the `.vsix`.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -321,7 +321,7 @@ Every phase ends with a **usable extension** and a fixed set of **acceptance pro
 - **Debugging aids:** breakpoints → conditional breakpoints → "run until X changes" → watch history → dry-run table (if accepted)
 - **Crash forensics:** last good step, ASan/UBSan reports mapped to the user's lines
 - **LeetCode URL fetch:** examples + expected outputs + problem text (the problem text also improves the edge-case generator)
-- **Distribution:** `vsce package` to a `.vsix`, a README for friends (install the Xcode CLT → install the `.vsix` → optionally set an Anthropic key)
+- **Distribution** ✅ *(2026-12-11, §27)*: `vsce package` to a `.vsix`, a README for friends (install the Xcode CLT → install the `.vsix` → optionally set an Anthropic key)
 
 ## 10. Decision log
 
@@ -561,6 +561,8 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G67 | Find my bug names one line. When a bug is two lines together (Two Sum inserting into `seen` before looking up the complement), it picks one; the eval counts any of the bug's lines | AI-2 | 🔴 open |
 | G68 | Bisecting picks one range from 40 evenly spaced checkpoints, with no second round: a bug whose effect shows only between checkpoints, or far from where it starts, can be missed | AI-2 | 🔴 open: a second zoom round when the detailed range shows nothing wrong |
 | G69 | The eval set is small (12 bugs, one test case each) and scores only the line; the why / hint are read by eye. Accuracy hasn't been measured yet (it bills the API) | AI-2 | 🔴 open: grow the set, grade why / hint |
+| G70 | macOS only: the runtime uses Apple's `malloc_zone_from_ptr` and `pthread_get_stackaddr_np`, and the setup assumes Apple clang. Friends on Linux / Windows can't use it | Dist | 🔴 open: Linux needs `malloc_usable_size`-style checks and the stack bounds from `pthread_getattr_np` |
+| G71 | Sharing is a `.vsix` file: no Marketplace listing, no auto-update (friends reinstall a newer file), and the package has no LICENSE (packaged with `--skip-license`) | Dist | 🔴 open: Harsh's call (licence, publisher id, Marketplace) |
 | G66 | Dry-run table: only the current call's own steps (a callee's steps aren't rows; switch to a step inside it to see its table). Arrays longer than 16, grids, maps and containers stay one shortened column (full value on hover); up to 400 rows around the current one are shown | Table | 🔴 open |
 
 ### Resolved
@@ -808,6 +810,19 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 - **Panel** checked in the browser preview with a canned report (location, then why, then hint; the jump on arrival).
 - **Not run yet:** the live eval, because it bills the API. That's the accuracy number for decision #27.
 - **Backlog:** G1, G61 and G63 updated. New gaps G67–G69.
+
+## 27. Distribution status (2026-12-11)
+
+**Built:** a shareable `.vsix` (§9.3 Distribution).
+
+- **`npm run package`:** builds minified, with no source maps (`node esbuild.mjs --production`), then runs `vsce package` (`@vscode/vsce` is now a dev dependency, so packaging works offline). The result is `leetcode-visualizer-0.1.0.vsix`: 634 KB, 11 files (the bundled extension, the webview, the tree-sitter wasm files, `cpp/viz.hpp` and the `bits/stdc++.h` shim, the README). The version went from 0.0.1 to 0.1.0 for the first shared build.
+- **Friends without a compiler:** when `clang++` is missing (macOS without Apple's command line tools has a stub that only prints "invalid active developer path"), Run now says **"Setup needed: No C++ compiler found. Install Apple's command line tools once: run `xcode-select --install`…"** instead of a confusing compile error. It's a new error kind, `setup`, and was tested by running with an empty `PATH`.
+- **README:** a new **Install it** section for friends (compiler, the `.vsix`, Open, the optional API key, updating), and **Build it from source** for development.
+- **Checks:**
+  - **Minified build:** all 71 samples pass, and the panel renders in the browser preview.
+  - **Install:** the `.vsix` installs into a throwaway VS Code profile (`code --user-data-dir … --extensions-dir … --install-extension`), listed as `local.leetcode-visualizer@0.1.0`.
+  - **Not done:** running the installed extension in VS Code. That's Harsh's check.
+- **Backlog:** new gaps G70 (macOS only) and G71 (no Marketplace or auto-update, no LICENSE).
 
 ## Q&A notes
 

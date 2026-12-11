@@ -499,6 +499,7 @@ const ERROR_LABEL: Record<string, string> = {
   runtime: 'Runtime error',
   timeout: 'Time limit',
   internal: 'Internal error',
+  setup: 'Setup needed',
 };
 
 function Output({ run, current, expected, onExplain }: { run: RunResult | null; current?: CaseResult; expected?: string; onExplain?: () => void }) {
