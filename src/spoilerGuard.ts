@@ -16,7 +16,7 @@ const CODE_START =
 const FENCE = /^\s*(```|~~~)/;
 
 /** A complete line that is a C++ statement / block line, not prose. */
-export function looksLikeCode(line: string): boolean {
+function looksLikeCode(line: string): boolean {
   const t = line.trim();
   if (!t) return false;
   if (/^#include\b/.test(t)) return true;

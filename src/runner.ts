@@ -72,6 +72,10 @@ export async function runSolution(code: string, input: string, opts: RunOptions)
       ],
       { timeout: 60_000 },
     );
+    // The runtime uses Apple's toolchain and memory APIs (G70)
+    if (process.platform !== 'darwin') {
+      return { ...empty, error: { kind: 'setup', message: 'Only macOS is supported for now: the recorder needs Apple clang and macOS memory APIs.' } };
+    }
     // No compiler: macOS without Apple's command line tools has a `clang++` stub that only says "invalid active developer path"
     if (compile.code !== 0 && /ENOENT|invalid active developer path|missing xcrun|xcode-select/.test(compile.stderr)) {
       return {

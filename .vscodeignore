@@ -1,6 +1,9 @@
 **
 !package.json
 !README.md
+!LICENSE
+!CHANGELOG.md
+!images/icon.png
 !dist/extension.js
 !dist/webview.js
 !dist/webview.css

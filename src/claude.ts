@@ -85,7 +85,7 @@ function usageOf(msg: Anthropic.Beta.BetaMessage, req: { model: string; maxToken
 /** Plain words for an API failure. */
 export function describeError(e: unknown, model: string): { message: string; needsKey: boolean } {
   const m = (message: string, needsKey = false) => ({ message, needsKey });
-  if (e instanceof Anthropic.AuthenticationError) return m('Your Anthropic API key was rejected. Set it again with "LeetCode Visualizer: Set Anthropic API Key".', true);
+  if (e instanceof Anthropic.AuthenticationError) return m('Your Anthropic API key was rejected. Set it again with "C++ Dry Run Visualizer: Set Anthropic API Key".', true);
   if (e instanceof Anthropic.PermissionDeniedError) return m(`Your API key isn't allowed to use ${model}. Pick another model in the setting leetcodeViz.ai.model.`);
   if (e instanceof Anthropic.NotFoundError) return m(`Model ${model} wasn't found for your account. Check the setting leetcodeViz.ai.model.`);
   if (e instanceof Anthropic.RateLimitError) return m('Rate limited by the Anthropic API. Wait a moment and ask again.');

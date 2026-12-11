@@ -1,16 +1,39 @@
 {
-  "name": "leetcode-visualizer",
-  "displayName": "LeetCode Visualizer",
-  "description": "Paste a C++ LeetCode solution and dry-run it visually, step by step.",
+  "name": "cpp-dry-run-visualizer",
+  "displayName": "C++ Dry Run Visualizer",
+  "description": "Dry-run your C++ solutions to LeetCode-style problems step by step: arrays, maps, stacks, linked lists, trees, graphs, DP tables and recursion, animated. Optional Claude tutor (your own API key) that never writes the code for you. macOS.",
   "version": "0.1.0",
-  "publisher": "local",
+  "publisher": "kumarharsh2210",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cenacrharsh/leetcode-visualizer.git"
+  },
+  "homepage": "https://github.com/cenacrharsh/leetcode-visualizer#readme",
+  "bugs": {
+    "url": "https://github.com/cenacrharsh/leetcode-visualizer/issues"
+  },
   "private": true,
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
     "Debuggers",
-    "Visualization"
+    "Visualization",
+    "Education"
+  ],
+  "keywords": [
+    "leetcode",
+    "c++",
+    "cpp",
+    "dry run",
+    "visualizer",
+    "algorithms",
+    "data structures",
+    "debugger",
+    "interview",
+    "trace"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [],
@@ -18,19 +41,22 @@
     "commands": [
       {
         "command": "leetcodeViz.open",
-        "title": "LeetCode Visualizer: Open"
+        "title": "Open",
+        "category": "C++ Dry Run Visualizer"
       },
       {
         "command": "leetcodeViz.setApiKey",
-        "title": "LeetCode Visualizer: Set Anthropic API Key"
+        "title": "Set Anthropic API Key",
+        "category": "C++ Dry Run Visualizer"
       },
       {
         "command": "leetcodeViz.clearApiKey",
-        "title": "LeetCode Visualizer: Remove Anthropic API Key"
+        "title": "Remove Anthropic API Key",
+        "category": "C++ Dry Run Visualizer"
       }
     ],
     "configuration": {
-      "title": "LeetCode Visualizer",
+      "title": "C++ Dry Run Visualizer",
       "properties": {
         "leetcodeViz.stepCap": {
           "type": "number",
@@ -79,7 +105,7 @@
     "guard-check": "node esbuild.mjs && node dist/guard-check.js",
     "narrate-check": "node esbuild.mjs && node dist/narrate-check.js",
     "bug-eval": "node esbuild.mjs && node dist/bug-eval.js",
-    "package": "node esbuild.mjs --production && vsce package --no-dependencies --allow-missing-repository --skip-license"
+    "package": "node esbuild.mjs --production && vsce package --no-dependencies --allow-missing-repository"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

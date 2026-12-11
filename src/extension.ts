@@ -12,7 +12,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('leetcodeViz.open', () => {
       if (panel) return panel.reveal();
-      panel = vscode.window.createWebviewPanel('leetcodeViz', 'LeetCode Visualizer', vscode.ViewColumn.Active, {
+      panel = vscode.window.createWebviewPanel('leetcodeViz', 'C++ Dry Run Visualizer', vscode.ViewColumn.Active, {
         enableScripts: true,
         retainContextWhenHidden: true,
         localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'dist')],
@@ -67,7 +67,7 @@ function html(webview: vscode.Webview, root: vscode.Uri): string {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="stylesheet" href="${asset('webview.css')}">
-  <title>LeetCode Visualizer</title>
+  <title>C++ Dry Run Visualizer</title>
 </head>
 <body>
   <div id="root"></div>

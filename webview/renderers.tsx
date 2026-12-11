@@ -7,7 +7,7 @@ import type { HeapNode, Json, PtrJson, TraceFrame, TraceStep, TraceVar, VizHints
 export const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ');
 export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
-export const isPtr = (x: Json | undefined): x is PtrJson & { [k: string]: Json } => typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$ptr === 'string';
+const isPtr = (x: Json | undefined): x is PtrJson & { [k: string]: Json } => typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$ptr === 'string';
 export const ptrAddr = (x: Json | undefined) => (isPtr(x) && !x.bad ? x.$ptr : undefined);
 
 /** A struct value of the pasted code: {"$struct": "Edge", "f": {"cost": 3, ...}}. */
@@ -15,7 +15,7 @@ export interface StructJson {
   $struct: string;
   f: { [field: string]: Json };
 }
-export const isStruct = (x: Json | undefined): x is StructJson & { [k: string]: Json } =>
+const isStruct = (x: Json | undefined): x is StructJson & { [k: string]: Json } =>
   typeof x === 'object' && x !== null && !Array.isArray(x) && typeof x.$struct === 'string' && typeof x.f === 'object' && x.f !== null && !Array.isArray(x.f);
 
 const fmt = (x: Json): string =>
@@ -1044,8 +1044,8 @@ export interface ListLayout {
   labelRows: number[]; // per row: how many pointer labels can stack above one node
 }
 
-export const isTreeNode = (n: HeapNode) => 'left' in n || 'right' in n;
-export const isListNode = (n: HeapNode) => 'next' in n && !isStructNode(n);
+const isTreeNode = (n: HeapNode) => 'left' in n || 'right' in n;
+const isListNode = (n: HeapNode) => 'next' in n && !isStructNode(n);
 export const isGraphNode = (n: HeapNode) => 'neighbors' in n;
 
 /** Which view a pointer variable belongs to: list, tree, graph, or struct nodes (null pointers: by their type). */

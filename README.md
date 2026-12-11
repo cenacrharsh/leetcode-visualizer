@@ -1,132 +1,240 @@
-# LeetCode Visualizer
+# C++ Dry Run Visualizer
 
-A VS Code extension: paste a C++ LeetCode solution and its test cases, then dry-run it step by step. You see the current line, the call stack and every variable. Arrays and strings are drawn as cells with index pointers (`l`, `r`, `mid`, …) that slide as they move. Hash maps and sets are drawn as tables whose entries flash when added or updated and are crossed out when erased. Out-of-bounds indexes, crashes and compile errors are pointed out on your own line numbers.
+<img src="images/icon.png" width="96" align="right" alt="icon">
 
-The design and roadmap are in `BRAINSTORM.md`.
+**Dry-run your C++ solutions to LeetCode-style problems, step by step, inside VS Code.**
 
-## Install it
+Paste a solution and its test cases and press **Run & Record**. Your code is compiled and run for real, every step is recorded, and you can then move back and forth through what actually happened: the line being run, the call stack, and every variable. Arrays, maps, stacks, queues, heaps, linked lists, trees, graphs, tries, DP tables and recursion are drawn and animated as they change. When something goes wrong (a wrong answer, an index out of bounds, a crash, an infinite loop) you see it on your own line numbers.
 
-You need a **Mac** and **VS Code**.
+An optional **Claude tutor** (with your own Anthropic API key) narrates the run in words, explains errors, and finds where your run first goes wrong. It never writes the code for you: the point is to learn by fixing it yourself.
 
-1. **A C++ compiler**, once: open Terminal and run `xcode-select --install` (Apple's command line tools). Already have it if `clang++ --version` prints a version.
-2. **The extension:** get the `leetcode-visualizer-0.1.0.vsix` file. In VS Code: Extensions view → `…` menu (top right) → **Install from VSIX…** → pick the file. (Or in Terminal: `code --install-extension leetcode-visualizer-0.1.0.vsix`.)
-3. **Open it:** Command Palette (⇧⌘P) → **"LeetCode Visualizer: Open"**. It starts with an example: press **▶ Run & Record**, then step with ← →.
-4. **Optional, the AI features:** Command Palette → **"LeetCode Visualizer: Set Anthropic API Key"**, with your own key from platform.claude.com (requests are billed to it). Everything else works without a key.
+**macOS only** for now (it compiles your code with Apple clang).
 
-To update, install a newer `.vsix` the same way. If **Run** says "No C++ compiler found", step 1 is missing.
+![A sliding window: the l and r pointers on the string, the window shaded, the set of characters in it](images/screenshots/sliding-window.png)
 
-## Build it from source
+## Contents
 
-Needs Node.js 18+.
+- [Features](#features)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Writing the input](#writing-the-input)
+- [The panel](#the-panel)
+- [What gets drawn](#what-gets-drawn)
+- [Finding bugs without AI](#finding-bugs-without-ai)
+- [The Claude tutor (optional)](#the-claude-tutor-optional)
+- [Overrides](#overrides)
+- [Settings](#settings)
+- [How it works](#how-it-works)
+- [Limitations](#limitations)
+- [Privacy](#privacy)
+- [Development](#development)
+- [License](#license)
 
-```bash
-npm install
-npm run build      # then open this folder in VS Code and press F5: a second window opens with the extension
-npm run package    # makes leetcode-visualizer-<version>.vsix (minified) to share
+## Features
+
+- **Real runs, not simulations.** Your code is instrumented, compiled with clang (C++17) and run; the visualizer replays what it recorded, up to 10,000 steps per test case.
+- **Step anywhere:** forward, back, jump to the first or last step, drag the timeline, or play it at your pace. Animations show *how* a value changed: pointers slide, cells flash, list arrows move, heap elements sift.
+- **Data structures drawn automatically**, from the types and from how your code uses them (an index variable used as `nums[i]` becomes an arrow on `nums`).
+- **Several test cases at once**, each marked ✅ / ❌ against your expected output; the first failing one opens.
+- **A dry-run table:** the paper dry run, one column per variable, one row per step or loop pass.
+- **Errors on your lines:** compile errors, out-of-bounds indexes, crashes, timeouts and infinite loops point at the line in your code.
+- **Optional Claude tutor:** narrate a step, loop iteration or call; explain an error; ask a question; or *Find my bug* (where, then why, then a hint). Never code.
+
+## Install
+
+**You need:** a Mac, VS Code 1.85 or newer, and Apple's C++ compiler.
+
+1. **The compiler**, once: open Terminal and run `xcode-select --install`. (If `clang++ --version` prints a version, you already have it.)
+2. **The extension:** in VS Code's Extensions view (⇧⌘X), search for **C++ Dry Run Visualizer** and click **Install**.
+   From a `.vsix` file instead: Extensions view → `…` menu (top right) → **Install from VSIX…**, or in Terminal `code --install-extension cpp-dry-run-visualizer-0.1.0.vsix`.
+3. **Open it:** Command Palette (⇧⌘P) → **C++ Dry Run Visualizer: Open**.
+
+If pressing **Run** says *"No C++ compiler found"*, step 1 is missing.
+
+## Quick start
+
+The panel opens with an example (Implement Trie) already filled in.
+
+1. Press **▶ Run & Record** (top right).
+2. Step with **← →** (or the ◀ ▶ buttons). The current line is highlighted on the left; the right side shows the variables at that moment.
+3. Switch between **Case 1 / Case 2** at the bottom; each has its own recorded run.
+4. Press **✎ Edit** (above the code) to paste your own solution, input and expected output, then **Run & Record** again.
+
+Try it with your own code, for example:
+
+```cpp
+class Solution {
+public:
+    int search(vector<int>& nums, int target) {
+        int lo = 0, hi = nums.size() - 1;
+        while (lo <= hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (nums[mid] == target) return mid;
+            if (nums[mid] < target) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return -1;
+    }
+};
 ```
 
-`npm run package` leaves `dist/` minified; F5 rebuilds it normally.
+Input: `nums = [-1,0,3,5,9,12], target = 9` · Expected output: `4`
 
-## Using it
+## Writing the input
 
-1. Paste the whole `class Solution { ... };` (`#include <bits/stdc++.h>` and `using namespace std;` are fine either way). For **design problems** (Min Stack, LRU Cache, …) paste the class itself, e.g. `class MinStack { ... };`.
-2. Test cases in LeetCode style, one per line: `nums = [2,7,11,15], target = 9`. LeetCode's own testcase format (one value per line) works too, and a leading `Input:` copied from a problem is ignored. Design problems use LeetCode's two lines per case: `["MinStack","push","getMin"]` then `[[],[-2],[]]`. The output is LeetCode's `[null,null,-2]`.
-3. Optional: the expected outputs, one line per test case, e.g. `[0,1]`.
-4. **▶ Run & Record**. Each test case gets a ✅/❌ tab, and the first failing one opens automatically. Step with ◀ ▶ (or ← → keys), drag the slider, or press ▷ / Space to play.
+**The code.** Paste the whole `class Solution { ... };`, as on LeetCode. `#include <bits/stdc++.h>` and `using namespace std;` are optional. The method that gets called is the public one that no other method calls (so helpers like a public `find` written first are fine). For **design problems** (Min Stack, LRU Cache, Implement Trie, …) paste the class itself, e.g. `class MinStack { ... };`. Your own `struct`s and helper classes can be in the paste too.
 
-Supported so far: `int`/`long long`/`bool`/`double`/`char`/`string` and (nested) `vector` inputs, `ListNode*` inputs (`head = [1,2,3]`, plus LeetCode's `pos = 1` for cycle problems), and `TreeNode*` inputs in level order (`root = [3,9,20,null,null,15,7]`), vectors of them (`lists = [[1,4,5],[1,3,4]]` for `vector<ListNode*>`), Clone Graph's `Node*` (`adjList = [[2,4],[1,3],…]`, printed back the same way), Copy List with Random Pointer's `Node*` (`head = [[7,null],[13,0],…]`), and Flatten a Multilevel Doubly Linked List's `Node*` (`head = [1,2,3,null,4]`, LeetCode's level format). Which `Node` is meant comes from the code: `->random`, `->child`, or else a graph. In problems like Lowest Common Ancestor, `p = 5` means the node with value 5. Any return type: a returned list prints as `[1,2,3]`, a tree in level order, and a node of the input tree as its value.
-Inside the solution, everything is recorded. These get a visual view:
+**The input**, one test case per line, the way LeetCode shows it:
+
+```
+nums = [2,7,11,15], target = 9
+nums = [3,2,4], target = 6
+```
+
+- LeetCode's testcase format (one value per line, no names) works too.
+- A leading `Input:` copied from a problem statement is ignored.
+- **Design problems** take LeetCode's two lines per case, the operations and their arguments:
+  ```
+  ["MinStack","push","push","getMin"]
+  [[],[-2],[0],[]]
+  ```
+  The output is LeetCode's `[null,null,null,-2]`.
+
+**The expected output** (optional), one line per test case, e.g. `[0,1]`. With it, each case gets ✅ or ❌, and *Find my bug* knows what was expected.
+
+**Parameter types it can build from the input:**
+
+| Type | Input |
+|---|---|
+| `int`, `long long`, `bool`, `double`, `char`, `string` | `5`, `true`, `2.5`, `"a"`, `"abc"` |
+| `vector<…>`, nested vectors, `vector<string>`, `vector<vector<char>>` | `[1,2,3]`, `[[1,2],[3]]`, `[["1","0"],["0","1"]]` |
+| `ListNode*` | `head = [1,2,3]`; LeetCode's `pos = 1` makes the tail link back (cycle problems) |
+| `TreeNode*` | level order: `root = [3,9,20,null,null,15,7]`; for LCA-style problems `p = 5` means the node with value 5 |
+| `vector<ListNode*>`, `vector<TreeNode*>` | `lists = [[1,4,5],[1,3,4]]` |
+| Clone Graph's `Node*` | `adjList = [[2,4],[1,3],[2,4],[1,3]]` (printed back the same way) |
+| Copy List with Random Pointer's `Node*` | `head = [[7,null],[13,0],[11,4]]` |
+| Flatten a Multilevel Doubly Linked List's `Node*` | `head = [1,2,3,null,4]` (LeetCode's level format) |
+
+Which `Node` a problem means is read from your code: `->random`, `->child`, or else a graph. Results are printed the way LeetCode prints them: a returned list as `[1,2,3]`, a tree in level order.
+
+## The panel
+
+| Area | What it shows |
+|---|---|
+| **Left** | Your code, with the line about to run highlighted (red on the line where it crashed). **✎ Edit** goes back to the editor. |
+| **Right: Visual** | The call stack (for recursion), then each data structure's drawing, then the variables of the current call. Outer calls are collapsed; click one in the call stack to open it. Pin 📌 a variable to keep it on top, or hide it ✕. |
+| **Right: Dry-run table** | The same run as a table: one column per variable of the current call, one row per step or per pass of a loop (the loop around the current line by default). Changed values are highlighted; small arrays that change get a column per changing cell (`dp[3]`); click a row to jump there. |
+| **Bottom** | The test cases (✅ / ❌), the step controls and timeline, the output vs expected, and **Ask Claude**. |
+| **Top** | **Animation** speed (slow, normal, fast, off) and **▶ Run & Record**. |
+
+**Keyboard:** `←` / `→` previous / next step · `Home` / `End` first / last step · `Space` play / pause.
+
+## What gets drawn
+
+Everything in your solution is recorded. These get a picture:
 
 | Structure | View |
 |---|---|
-| `vector`, C arrays, `string` | Cells with index pointers. A shaded **window** spans paired pointers (`l`/`r`, `left`/`right`, `lo`/`hi`, `low`/`high`, `start`/`end`). |
-| `vector<vector<T>>` | A grid with row/column numbers. Every `grid[r][c]` index pair in the code is a cursor box that moves around the grid. |
-| `map`, `unordered_map` (and `multimap`) | Key → value table. Unordered maps are sorted by key so rows don't jump around. |
-| `set`, `unordered_set` (and `multiset`) | A row of cells |
-| `stack` (and a `vector`/`string` used with `push_back` + `pop_back`) | A vertical column with `top`. Pushes drop in, pops lift out. |
-| `queue`, `deque` | A horizontal lane with `front` / `back`. Dequeued elements slide out of the front. |
-| A stack/queue of **indexes** (`temps[st.top()]`) | Each element also shows the array value. On the array, indexes on the stack are tinted and the ones just popped are outlined in red (monotonic stacks). |
-| Binary trees (`TreeNode*`, or any struct with `val` + `left` + `right`) | A tidy tree, laid out again each step, so swapped subtrees slide to their new side. The current node is ringed, the recursion path (nodes the outer calls point at) dashed, and visited nodes tinted. Pointer variables are labels next to their node. |
-| `priority_queue` (any comparator) | The heap as a **binary tree** (root labelled `top`) plus its array. After a push / pop, elements slide from their old slot, so you see the sift-up / sift-down. Heaps of node pointers show node values. |
-| Graphs: an adjacency list (`adj` / `graph`, also weighted `(to, w)` pairs or a map of lists), an edge list (`edges` / `prerequisites` / `times`), an adjacency matrix (`isConnected` / `matrix`), or `Node*` with `neighbors` | A **graph** section, laid out once per test case (force-directed), with arrows for directed edges and weights on edges. Each step shows the **current node** (`node` / `u` / `cur` / `course`, or a recursive DFS's node parameter), the **edge to the neighbor** being looked at (`v` / `next` / `nei` …), the **frontier** (nodes in a queue / stack / Dijkstra heap of `(dist, node)`), **visited** nodes (`visited` / `seen` / `state` arrays or sets), and **badges** from arrays like `dist` / `indegree` / `parent` (`∞` for `INT_MAX`). |
-| Grid BFS (Rotting Oranges, islands) | Cells currently in a queue / stack of `(row, col)` pairs get a dashed frontier ring. |
-| Linked lists (`ListNode*`, or any struct with `val` + `next`) | Nodes and `next` arrows. Each node keeps its position for the whole run, so relinking shows as arrows moving. Pointer variables (`prev`, `curr`, `slow`, `fast`, `dummy`, …) are labels above their node, and `nullptr` has a `∅` slot. Cycles are drawn as an arrow back. Nodes with a `prev` get a second, fainter arrow below; `random` pointers are dashed arcs over the row; a `child` list hangs below its parent node, with a dashed arrow down. |
-| Your own `struct` / `class` (any fields) | By value: `{cost: 3, a: 0, b: 1}`, or field by field when a field is a container (each drawn like a variable). A vector of them is a row of cells like `(3,0,1)` with the field names above. |
-| Pointers to your own structs (tries, custom nodes) | A **trie** (children in a `TrieNode* children[26]` or an `unordered_map<char, TrieNode*>`): each node shows the letter that leads to it, and a node that ends a word (`isEnd`, or a stored `word`) is ringed in green with that word under it (`apple`). Other struct nodes are drawn with their simple fields (`cnt=2`) and links labelled by field name. Laid out as a tree when it is one, so new nodes slide in. Pointer variables are labels, the current one filled, the outer calls' dashed (Word Search II's DFS down the trie). |
-| Union-find (`parent[x] == x` inside a `find`) | Under the `parent` array, the **forest**: each index points up to its parent, roots at the top, laid out again each step, so `union` and path compression show as nodes moving. `find`'s `x` is highlighted, the outer calls of a recursive `find` are dashed (the path being compressed), and a `rank` / `size` array of the same length appears under the nodes. Works for a `DSU` struct too. |
-| Segment tree (an array indexed as `t[2*i]` and `t[2*i+1]`) | Above the array, the **tree** of the nodes the run uses (1- or 0-indexed), each with its `[l..r]` range (from the `l, r` next to the node index). Nodes read are outlined green, the one written flashes, the current `node` is filled. |
-| Fenwick tree (an index that moves by `i & -i`) | Under the array, one bar per index showing the positions it sums; the bars of the indexes touched this step light up. |
+| `vector`, C arrays, `string` | Cells with index pointers (`i`, `l`, `r`, `mid`, also `j-1` for `text2[j - 1]`). A shaded **window** spans paired pointers (`l`/`r`, `left`/`right`, `lo`/`hi`, `start`/`end`). An index past the end is grey, and red on the step where it crashed. |
+| `vector<vector<T>>`, `vector<string>` boards | A grid with row and column numbers; every `grid[r][c]` pair in the code is a cursor box. Cells in a BFS queue of `(row, col)` pairs get a frontier ring. |
+| `map`, `unordered_map`, `set`, `unordered_set` (and multi-) | Key → value tables and rows of cells. Entries flash when added or changed, are crossed out when erased; a lookup that missed shows as a dashed *not found* row. |
+| `stack`, `queue`, `deque` (and a `vector` used with `push_back` + `pop_back`) | A vertical stack with `top`, or a lane with `front` / `back`. Pushes drop in, pops lift out. A stack of **indexes** (`temps[st.top()]`) also marks those cells on the array (monotonic stacks). |
+| `priority_queue` (any comparator) | The heap as a binary tree plus its array; after a push or pop, elements slide from their old slot (sift up / down). |
+| Linked lists (`ListNode*` or any struct with `val` + `next`) | Nodes and arrows, each node in a fixed spot, so relinking shows as arrows moving. Pointer variables (`prev`, `curr`, `slow`, `fast`) are labels; cycles are an arrow back; `prev`, `random` and `child` links are drawn too. |
+| Binary trees (`TreeNode*`) | A tidy tree, laid out again each step; the current node is ringed, the recursion path dashed, visited nodes tinted. |
+| Recursion | A **recursion tree** of every call: arguments (only what changed), **return values** under each call, the current path highlighted, base cases dashed, `memo hit` on calls answered from a memo. A backtracking path (`push_back` / `pop_back` inside the recursion) is drawn as a lane that grows and shrinks. |
+| Dynamic programming | Cells read since the last step are outlined green; when one cell is written, **arrows go from the cells it was computed from** to it. |
+| Graphs (adjacency lists, matrices, edge lists, `Node*` graphs) | A force-directed graph, directed and weighted where it applies, with the **current node**, the **edge being followed**, the **frontier** (queue / stack / Dijkstra heap), **visited** nodes, and badges from arrays like `dist` or `indegree`. |
+| Your own `struct`s and classes | By value as `{cost: 3, a: 0}` (a vector of them as rows of `(3,0,1)` cells); through pointers as nodes. A `TrieNode` becomes a **trie** with letters in the nodes and the word under each node that ends one. |
+| Union-find, segment trees, Fenwick trees | A `parent` array is also drawn as a **forest** (union and path compression animate); a segment tree array as its tree with each node's `[l..r]` range; a Fenwick tree with the range each index covers. |
 
-`pair` is shown as two cells (see the roadmap in `BRAINSTORM.md`). Class member variables are shown in every method (marked `· member`). Containers of node pointers (a BFS `queue<TreeNode*>`) show node values (`→9`).
+| | |
+|---|---|
+| ![Longest Common Subsequence: the DP grid with a green arrow from the cell read to the cell just written](images/screenshots/dp-table.png) | ![Reverse Linked List: prev, curr and next labels on the nodes, arrows being relinked](images/screenshots/linked-list.png) |
+| **DP:** reads outlined, a dependency arrow into the cell just written | **Linked list:** pointer labels, relinked arrows |
+| ![Maximum Depth: the recursion tree with return values, the binary tree with the current path](images/screenshots/tree-recursion.png) | ![Course Schedule: the graph with the current course, the edge followed, the queue as frontier and indegree badges](images/screenshots/graph.png) |
+| **Recursion + tree:** every call, return values, the current path | **Graph:** current node, edge followed, frontier, badges |
+| ![Implement Trie: letters in the nodes, apple under the node that ends it](images/screenshots/trie.png) | ![Coin Change as a dry-run table: a column per dp cell, changed values highlighted](images/screenshots/dry-run-table.png) |
+| **Trie:** your own struct, drawn as a trie | **Dry-run table:** one row per loop pass |
 
-**Dry-run table:** the **Visual | Dry-run table** switch over the right pane shows the paper dry run: one column per variable of the current call, one row per step, or per pass of a loop (the default when you're inside one). Values that changed since the row above are highlighted; a short array that changes gets a column per changing cell (`dp[3]`), and variables that never change are listed once above the table. Click a row to jump to that step.
+## Finding bugs without AI
 
-**Call stack:** with recursion, a breadcrumb at the top lists the active calls with their arguments (`maxDepth(root→20)`). Only the innermost call's variables are open; click a call to open it.
+- **Wrong answer:** each case is ✅ or ❌ against the expected output; the output and the expected one are shown side by side.
+- **Index out of bounds:** the run stops right there (libc++ hardening) with a clear message, the line is red, and the out-of-range pointer is drawn past the end of the array.
+- **Crash:** the last recorded step is the one before the crash, with every variable as it was.
+- **Infinite loop:** the run stops at the step cap (or the time limit) and says so; step back to see the loop not making progress.
+- **Compile error:** the message points at the line in your code.
 
-**Recursion tree:** when a function calls itself, a tree of every call so far appears. Each node shows its arguments (recursive calls show only what changed, like `(start=2, path=[1,2])`), and **its return value appears when it returns** (`↩ 3`). The current call path is highlighted, finished calls are greyed, and calls that returned immediately (base cases, pruned branches) are dashed. Helper calls that aren't recursive are left out. The active call also shows `↩ returns …` on the step where it returns.
+## The Claude tutor (optional)
 
-**Reads and dependencies (DP):** every `arr[i]`, `grid[i][j]`, `m[key]`, `m.count(k)` / `find` / `at` is tracked. On each step:
-- the cells / keys read since the previous step are outlined in green
-- the cell written has a solid outline (and flashes)
-- when exactly one cell of an array or grid was written, **green arrows go from the cells it was computed from to it** (`dp[i][j] = dp[i-1][j-1] + 1`)
-- a map/set lookup that **missed** (`seen.count(7)` → 0) shows as a dashed `not found` row
-- in the recursion tree, a call that returned straight from a memo / dp / cache lookup is marked `memo hit`
+With your own Anthropic API key, the **Ask Claude** box at the bottom adds a tutor. It explains with your line numbers and the run's real values, and **never writes code for you**: any code in a reply is removed before it reaches the panel and replaced by a *code hidden* note.
 
-Indexes written as `name ± k` (`text2[j - 1]`) become pointers labelled `j-1` at the right cell.
-
-**Comparators aren't traced:** a two-argument lambda whose body is a single `return` (like the one passed to `sort` that does `return a[0] < b[0];`) and `operator()` of comparator structs run without steps, because a sort or heap calls them many times per operation.
-
-**Backtracking:** a `vector`/`string` pushed and popped inside a recursive function is drawn as a horizontal **path** that grows and shrinks (`// @viz path(x)` to force it). A `vector<string>` board (N-Queens) is drawn as a character grid with `board[r][c]` cursors.
-
-An index outside the array (like `i == n` when a loop ends) is drawn grey and dashed. It turns red only on the step where the run crashed.
-
-**Overrides:** if the guesses are wrong, add a comment anywhere in the code:
-- `// @viz pointers(nums: l, r)`: these variables are the arrows on `nums`
-- `// @viz window(nums: a, b)`: shade `nums[a..b]`
-- `// @viz stack(x)` / `// @viz queue(x)` / `// @viz path(x)` / `// @viz array(x)`: how to draw a vector or string `x`
-- `// @viz forest(x)` / `// @viz segtree(x)` / `// @viz fenwick(x)`: draw an int array `x` as a union-find forest, a segment tree, or a Fenwick tree
-
-**Settings:** `leetcodeViz.stepCap` (default 10000) and `leetcodeViz.timeoutMs` (default 5000).
-
-### Ask Claude (optional, your own API key)
-
-The footer has an **Ask Claude** box. Claude acts as a **tutor**: it explains with your line numbers and the run's real values, and **never writes code for you**. Any code in a reply is removed before it reaches the panel and replaced by a "code hidden" note.
-
-- **Narrate: this step / this iteration / this call**: a dry run in words, one line per step, like you'd do on paper ("[step 4] line 9: nums[2] is 3, less than the target, so…"). Hover a button to see which steps it covers.
+- **Narrate: this step / this iteration / this call.** A dry run in words, one line per step, the way you'd do it on paper: *"[step 4] line 9: nums[2] is 3, less than the target, so lo moves past mid."* Hover a button to see which steps it covers.
 - **Explain with Claude** (on a compile error, crash or time limit): what went wrong, on which of your lines, and how the run got there.
-- **🐞 Find my bug** (when a test case fails): first only **where** (the step, line and variable; the timeline jumps there), then **Why?** (what the state is vs what it should be), then a **Hint toward the fix** in words, one click at a time. Long runs are read in two passes: checkpoints first, then the suspicious range step by step.
-- **Ask**: any question about your code or the step you're on ("why does `hi` never move?"). Claude sees the state at the current step and the steps just before it.
+- **🐞 Find my bug** (on a failing case), one click at a time:
+  1. **Location:** the step, line and variable where the run first goes wrong; the timeline jumps there.
+  2. **Why?** What the state is at that point, what it should be, and why that leads to the failure.
+  3. **Hint toward the fix,** in words.
+- **Ask** anything about your code or the step you're on (*"why does `hi` never move?"*).
 
 Every `[step N]` in an answer is a link: click it to jump there.
 
-1. Get an Anthropic API key at platform.claude.com → API keys.
-2. Command Palette → **"LeetCode Visualizer: Set Anthropic API Key"** (or the **Set API key** button in the panel). The key is stored in your OS keychain (VS Code SecretStorage), never in settings or files, and the panel never sees it. **"Remove Anthropic API Key"** deletes it.
-3. Ask. Under each answer: the estimated cost, tokens used, and the model.
+**Setup:** get a key at platform.claude.com → API keys, then Command Palette → **C++ Dry Run Visualizer: Set Anthropic API Key** (or the **Set API key** button in the panel). The key is kept in your OS keychain (VS Code SecretStorage), never in settings or files, and the panel itself never sees it. **Remove Anthropic API Key** deletes it.
 
-Settings: `leetcodeViz.ai.model` (Claude Opus 5.5 by default; Sonnet 5.5, Haiku 5.5 or Fable 5.2) and `leetcodeViz.ai.maxTokens` (cap per request, thinking included; default 8000, at most $0.16 on Opus 5.5). Requests are billed to your key.
+**Cost:** requests are billed to your key. Under each answer you see the tokens used and the estimated cost. Each request is capped by `leetcodeViz.ai.maxTokens` (default 8,000 output tokens, at most about $0.16 with Claude Opus 5.5); a typical narration or bug search sends 1,000–2,000 tokens.
+
+## Overrides
+
+The visualizer guesses how to draw things from your code. If a guess is wrong, add a comment anywhere in the code:
+
+| Comment | Effect |
+|---|---|
+| `// @viz pointers(nums: l, r)` | these variables are the arrows on `nums` |
+| `// @viz window(nums: a, b)` | shade `nums[a..b]` |
+| `// @viz stack(x)` · `queue(x)` · `path(x)` · `array(x)` | draw the vector / string `x` as a stack, a queue, a backtracking path, or plain cells |
+| `// @viz forest(x)` · `segtree(x)` · `fenwick(x)` | draw the int array `x` as a union-find forest, a segment tree, or a Fenwick tree |
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `leetcodeViz.stepCap` | `10000` | Steps recorded per test case; longer runs stop with a warning. |
+| `leetcodeViz.timeoutMs` | `5000` | Time limit for one test case's run, in milliseconds. |
+| `leetcodeViz.ai.model` | `claude-opus-5-5` | The Claude model for the tutor: Opus 5.5, Sonnet 5.5 (cheaper), Haiku 5.5 (cheapest) or Fable 5.2 (most capable). |
+| `leetcodeViz.ai.maxTokens` | `8000` | Cap on the tokens Claude may write per request, thinking included. |
+
+## How it works
+
+```
+your code ──parse (tree-sitter)──▶ instrumented code + a generated main() ──clang++──▶ run ──▶ trace ──▶ the panel
+```
+
+1. **Instrument.** The pasted code is parsed with tree-sitter, and a recording call is inserted before every statement, plus watchers for every variable as it's declared and a frame for every function and lambda. Nothing is added on new lines, so line numbers stay exactly yours.
+2. **Harness.** A `main()` is generated that builds your inputs (vectors, lists, trees, graphs, …) and calls your method, once per test case.
+3. **Compile and run.** clang++ (C++17, libc++ hardening so out-of-bounds `[]` is caught) compiles it; each test case runs in its own process with a step cap and a time limit. A small C++ runtime writes one JSON line per step: the line, the call stack with every variable, and the linked nodes reachable from them.
+4. **Draw.** The panel (React + SVG) replays the trace. Which drawing fits each variable is inferred from its type and from how the code uses it.
+
+The source layout, build and test commands are in `DEVELOPMENT.md` in the repository.
+
+## Limitations
+
+- **macOS only** (Apple clang and macOS memory APIs). On Linux and Windows, Run says so.
+- **C++17**, LeetCode-style code: a `class Solution` method or a design class. Input types are the ones in the table above.
+- **Up to 10,000 steps** per test case by default (adjustable); big inputs are cut off with a warning.
+- **Exact output comparison:** answers LeetCode accepts "in any order" (Group Anagrams, Subsets) can show ❌ while correct.
+- **Design problems** record steps inside the methods only; nothing is shown between operations.
+- **Guesses by name:** graphs and their state (visited, distances, frontier) are recognised partly by variable names (`adj`, `visited`, `dist`, …); unusual names may not be picked up. Use the overrides above.
+- **`long long` values** beyond about 9·10¹⁵ are shown rounded (JavaScript numbers), e.g. `LLONG_MIN`.
+- `switch` bodies with declarations, `goto` and macros are only lightly supported.
+
+## Privacy
+
+Your code is compiled and run **on your Mac**, in a temporary folder. Nothing is sent anywhere, except when you use the Claude tutor: then the code, the test case and the relevant part of the recorded run go to Anthropic's API with your own key.
 
 ## Development
 
-| Command | What it does |
-|---|---|
-| `npm run build` / `npm run watch` | Build `dist/` (extension, webview, CLI) |
-| `npm run typecheck` | TypeScript check |
-| `npm run try` | Run every `samples/*.cpp` through the full pipeline and check the results |
-| `npm run guard-check` | Feed planted replies with code through the spoiler guard (whole, char by char, random chunks) |
-| `npm run bug-eval` | The Find-my-bug eval: 12 deliberately buggy solutions in `eval/bugs/` (no API call: their failures and prompt sizes). `-- --live` asks Claude and scores how often it names the bug's line (target 70%); `VIZ_MODEL=…` to compare models |
-| `npm run narrate-check` | Build the narration prompts for the Phase 1 samples (no API call). `-- --live` asks Claude (needs `ANTHROPIC_API_KEY`, billed) and checks that every `[step N] line L` exists in the narrated scope |
-| `node dist/try.js --dump samples/07-binary-search.cpp` then open `dev/preview.html?autorun&step=5&speed=off` | Preview the panel in a browser with a recorded run (`speed=off` for screenshots) |
+Building from source, the test suites (`npm run try` runs 71 sample solutions through the whole pipeline), the browser preview and the publishing steps are described in `DEVELOPMENT.md`. The design notes, decisions and known gaps are in `BRAINSTORM.md`.
 
-Each sample's header comments say what to expect (`// input:` and `// expected:` once per test case, `// expect-error: runtime`, …).
+## License
 
-### How it works
-
-```
-pasted code ──tree-sitter──▶ instrumented code (+ generated main) ──clang++──▶ run ──▶ trace.jsonl ──▶ webview
-```
-
-- `src/instrument.ts` inserts `viz::step(line)` before each statement, plus `viz::Watch` for every variable as it's declared and `viz::Frame` in every function and lambda. Insertions never add lines, so line numbers stay the same as yours.
-- `cpp/viz.hpp` keeps the live call stack and writes one JSON line per step (flushed, so a crash keeps everything up to the crash). C++17 has no reflection, so the instrumenter also adds a `viz_fields()` method to each of your structs (on the closing brace's line) that lists its fields for printing.
-- `src/runner.ts` compiles with `-std=c++17` and libc++ hardening (out-of-bounds `[]` becomes a clear error), runs with a step cap and a timeout, and reads the trace.
-- `webview/index.tsx` is the React + SVG panel.
-- `src/slicer.ts` turns the recorded trace into a short prompt (a step scope, the state at its start, one line per step with what changed and what was read); `src/prompts.ts` has what Claude is asked; `src/claude.ts` streams a reply with the official `@anthropic-ai/sdk` through `src/spoilerGuard.ts`, which filters code out before it reaches the panel; `src/bugFinder.ts` is Find my bug (bisecting, structured answers checked against the trace); `src/ai.ts` is the VS Code side (the key in SecretStorage, the last run).
+MIT, see `LICENSE`.

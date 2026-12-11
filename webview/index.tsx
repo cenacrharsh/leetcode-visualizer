@@ -209,7 +209,7 @@ function App() {
   return (
     <div className="app" style={{ ['--dur' as string]: `${jumped ? 0 : TRANSITION_MS[speed]}ms` }}>
       <header>
-        <strong>LeetCode Visualizer</strong>
+        <strong>C++ Dry Run Visualizer</strong>
         <span className="muted">C++ · dry run</span>
         <span className="spacer" />
         <label className="muted">

@@ -18,7 +18,7 @@ const PHASE1 = ['05-reverse-string', '06-move-zeroes', '07-binary-search', '08-t
 const headers = (src: string, key: string) => [...src.matchAll(new RegExp(`^//\\s*${key}:?\\s*(.*)$`, 'gm'))].map((m) => m[1].trim());
 
 /** Problems with the citations in a narration, or [] if they all check out. */
-export function checkCitations(text: string, c: CaseResult, range: ScopeRange): string[] {
+function checkCitations(text: string, c: CaseResult, range: ScopeRange): string[] {
   const problems: string[] = [];
   let count = 0;
   for (const m of text.matchAll(/\[steps? (\d+)(?:\s*[–-]\s*(\d+))?\](?:\s*line (\d+))?/g)) {
@@ -49,7 +49,7 @@ async function main() {
     const c = r.cases[0];
     if (!c || r.error) throw new Error(`${file}: the run failed`);
     // a step inside a loop, about 40% of the way through the run
-    const inLoop = c.steps.map((s, i) => i).filter((i) => loopAt(r.loops, c.steps[i].line));
+    const inLoop = c.steps.map((_, i) => i).filter((i) => loopAt(r.loops, c.steps[i].line));
     const focus = inLoop.length ? inLoop[Math.floor(inLoop.length * 0.4)] : Math.floor(c.steps.length / 2);
     for (const scope of ['step', 'iteration', 'call'] as Scope[]) {
       const range = scopeRange(c.steps, r.loops, focus, scope);

@@ -7,7 +7,7 @@ import type { Json, LoopInfo, VizHints } from './types';
 
 let parserPromise: Promise<Parser> | undefined;
 
-export function getParser(wasmDir: string): Promise<Parser> {
+function getParser(wasmDir: string): Promise<Parser> {
   parserPromise ??= (async () => {
     await Parser.init({ locateFile: (file: string) => path.join(wasmDir, file) });
     const cpp = await Language.load(path.join(wasmDir, 'tree-sitter-cpp.wasm'));
@@ -424,7 +424,7 @@ export interface TestCase {
  *   with one case per line and with one parameter per line.
  * - one value per line (LeetCode's testcase box): every `params.length` lines form a case.
  */
-export function parseCases(input: string, params: Param[]): TestCase[] {
+function parseCases(input: string, params: Param[]): TestCase[] {
   if (params.length === 0) return [{ text: '', args: [] }];
   const lines = input
     .split('\n')
@@ -475,7 +475,7 @@ function inCase<T>(k: number, total: number, fn: () => T): T {
 }
 
 /** One test case: `nums = [2,7,11,15], target = 9`, or one JSON value per line. Missing optional values are null. */
-export function parseInput(input: string, params: Param[]): Json[] {
+function parseInput(input: string, params: Param[]): Json[] {
   const text = input.trim();
   const required = params.filter((p) => !p.optional);
   const starts = params.map((p) => {

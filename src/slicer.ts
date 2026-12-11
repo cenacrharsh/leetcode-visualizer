@@ -220,7 +220,7 @@ function readsText(acc: TraceStep['acc'], before: TraceStep, after: TraceStep): 
 }
 
 /** One log line: `[step 12] line 5 · i: 1 → 2 · reads nums[2]` (what running step 12's line did). */
-export function stepEntry(steps: TraceStep[], i: number): string {
+function stepEntry(steps: TraceStep[], i: number): string {
   const s = steps[i];
   const n = steps[i + 1];
   const f = innermost(s);

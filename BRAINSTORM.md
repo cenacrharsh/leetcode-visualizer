@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing), AI-1 (narrator + error explainer) and AI-2 (Find my bug). Distribution: a `.vsix` to share**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0, [§25](#25-ai-1-status-2026-12-10) for AI-1, [§26](#26-ai-2-status-2026-12-10) for AI-2 and [§27](#27-distribution-status-2026-12-11) for the `.vsix`.
+> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing), AI-1 (narrator + error explainer) and AI-2 (Find my bug). Distribution: ready for the VS Code Marketplace as **C++ Dry Run Visualizer** (`kumarharsh2210.cpp-dry-run-visualizer`)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0, [§25](#25-ai-1-status-2026-12-10) for AI-1, [§26](#26-ai-2-status-2026-12-10) for AI-2, [§27](#27-distribution-status-2026-12-11) for the `.vsix` and [§28](#28-marketplace-prep-2026-12-11) for the Marketplace prep.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -561,8 +561,9 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G67 | Find my bug names one line. When a bug is two lines together (Two Sum inserting into `seen` before looking up the complement), it picks one; the eval counts any of the bug's lines | AI-2 | 🔴 open |
 | G68 | Bisecting picks one range from 40 evenly spaced checkpoints, with no second round: a bug whose effect shows only between checkpoints, or far from where it starts, can be missed | AI-2 | 🔴 open: a second zoom round when the detailed range shows nothing wrong |
 | G69 | The eval set is small (12 bugs, one test case each) and scores only the line; the why / hint are read by eye. Accuracy hasn't been measured yet (it bills the API) | AI-2 | 🔴 open: grow the set, grade why / hint |
-| G70 | macOS only: the runtime uses Apple's `malloc_zone_from_ptr` and `pthread_get_stackaddr_np`, and the setup assumes Apple clang. Friends on Linux / Windows can't use it | Dist | 🔴 open: Linux needs `malloc_usable_size`-style checks and the stack bounds from `pthread_getattr_np` |
-| G71 | Sharing is a `.vsix` file: no Marketplace listing, no auto-update (friends reinstall a newer file), and the package has no LICENSE (packaged with `--skip-license`) | Dist | 🔴 open: Harsh's call (licence, publisher id, Marketplace) |
+| G70 | macOS only: the runtime uses Apple's `malloc_zone_from_ptr` and `pthread_get_stackaddr_np`, and the setup assumes Apple clang. On Linux / Windows, Run says "Only macOS is supported for now" (the listing says macOS too) | Dist | 🔴 open: Linux needs `malloc_usable_size`-style checks and the stack bounds from `pthread_getattr_np` |
+| G71 | Publishing is a manual `.vsix` upload on the Marketplace manage page (Azure DevOps PATs were retired on 2026-12-01). No source repo yet, so no `repository` link, no Trusted Publishing from GitHub Actions, and no Open VSX listing (Cursor / VSCodium) | Dist | 🟡 Harsh creates the publisher and uploads; automate once the code is on GitHub |
+| G72 | `long long` values beyond 2^53 (about 9·10^15) are shown rounded, because the trace is parsed into JavaScript numbers: `LLONG_MIN` shows as `-9223372036854776000` (Validate BST's bounds) | P0 | 🔴 open: write big integers as strings in the trace, or name `LLONG_MIN` / `LLONG_MAX` |
 | G66 | Dry-run table: only the current call's own steps (a callee's steps aren't rows; switch to a step inside it to see its table). Arrays longer than 16, grids, maps and containers stay one shortened column (full value on hover); up to 400 rows around the current one are shown | Table | 🔴 open |
 
 ### Resolved
@@ -823,6 +824,30 @@ Every limitation found so far, in one place, so nothing depends on chat history.
   - **Install:** the `.vsix` installs into a throwaway VS Code profile (`code --user-data-dir … --extensions-dir … --install-extension`), listed as `local.leetcode-visualizer@0.1.0`.
   - **Not done:** running the installed extension in VS Code. That's Harsh's check.
 - **Backlog:** new gaps G70 (macOS only) and G71 (no Marketplace or auto-update, no LICENSE).
+
+## 28. Marketplace prep (2026-12-11)
+
+**Ready to publish** (decisions in chat: publisher `kumarharsh2210` (`kumar-harsh` was taken on the Marketplace; Harsh created `kumarharsh2210`), display name "C++ Dry Run Visualizer", MIT, keep the test suites).
+
+- **Identity:** `name` is `cpp-dry-run-visualizer` (the extension ID `kumarharsh2210.cpp-dry-run-visualizer` is permanent once published, and avoids the LeetCode trademark), `displayName` is "C++ Dry Run Visualizer", and the description mentions LeetCode-style problems and macOS. There are keywords for search, the categories Debuggers / Visualization / Education, and the commands use the category "C++ Dry Run Visualizer" ("…: Open", "…: Set Anthropic API Key"). The setting and command IDs stay `leetcodeViz.*`: users don't see them.
+- **New files:**
+  - `LICENSE` (MIT, Kumar Harsh), so `npm run package` no longer skips the licence.
+  - `CHANGELOG.md` with 0.1.0.
+  - `images/icon.png`: 256×256 RGBA, three array cells with the written one highlighted and an `i` pointer, made from an SVG in headless Chrome.
+- **Docs:** `README.md` is now the Marketplace page, written for users: what it is, macOS only, install (Marketplace or `.vsix`), using it, MIT. Build, commands, how it works and a **publishing checklist** moved to the new `DEVELOPMENT.md`, which isn't shipped.
+- **On Linux / Windows:** Run says "Only macOS is supported for now" instead of failing to compile (G70).
+- **Cleanup:**
+  - **Old packages:** `leetcode-visualizer-0.0.1.vsix` and `-0.1.0.vsix` deleted (git-ignored build output).
+  - **Unused code:** `tsc --noUnusedLocals --noUnusedParameters` is clean (one unused parameter fixed).
+  - **Nothing else to remove:** no stray `console.log`s.
+  - **Kept:** `samples/` and `eval/` (the test suites; never shipped).
+- **Checks:** type-check, all 71 samples and the spoiler-guard check pass. `npm run package` gives `cpp-dry-run-visualizer-0.1.0.vsix` (645 KB, 14 files: LICENSE, CHANGELOG and icon included), which installs into a throwaway VS Code profile as `kumarharsh2210.cpp-dry-run-visualizer@0.1.0`.
+- **Left for Harsh:** the publisher `kumarharsh2210` exists (created 2026-12-11); upload the `.vsix` (DEVELOPMENT.md has the steps). Uninstall the earlier `local.leetcode-visualizer` build first: it's a different ID, so both would show up.
+- **README for GitHub (same day):** rewritten in detail for GitHub, where it's also the Marketplace page.
+  - **Sections:** features, install, a quick start with an example, input formats and the parameter types it can build, a tour of the panel with keyboard shortcuts, what gets drawn, finding bugs without AI, the Claude tutor (setup, cost), overrides, settings, how it works, limitations, privacy.
+  - **Screenshots:** 7 in `images/screenshots/` (sliding window, DP dependency arrow, linked list, recursion + tree, graph, trie, dry-run table), made with the browser preview.
+  - **Packaging:** the screenshots use relative paths, so `npm run package` needs `"repository"` in `package.json` (vsce rewrites the paths to GitHub). The repository is now set: https://github.com/cenacrharsh/leetcode-visualizer, with `homepage` and `bugs` (issues). The Marketplace page loads the screenshots from its default branch.
+- **Cleanup:** 10 helpers that were exported but only used in their own file aren't exported anymore. Checked for leftovers: no unused CSS classes, every dependency used, `tsc --noUnusedLocals --noUnusedParameters` clean. New gap G72 (`long long` shown rounded), found while taking screenshots.
 
 ## Q&A notes
 
