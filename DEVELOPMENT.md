@@ -1,6 +1,6 @@
 # Development
 
-How to build, test and publish C++ Dry Run Visualizer. The user-facing guide is README.md (it is also the Marketplace page); the design, decisions and known gaps are in BRAINSTORM.md.
+How to build, test and publish C++ Dry Run Visualizer. The user-facing guide is README.md (it is also the Marketplace page); how every part is implemented is in KB.md; the design, decisions and known gaps are in BRAINSTORM.md.
 
 ## Build and run from source
 

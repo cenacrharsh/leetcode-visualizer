@@ -2,6 +2,8 @@
 
 > Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing), AI-1 (narrator + error explainer) and AI-2 (Find my bug). Distribution: ready for the VS Code Marketplace as **C++ Dry Run Visualizer** (`kumarharsh2210.cpp-dry-run-visualizer`)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0, [§25](#25-ai-1-status-2026-12-10) for AI-1, [§26](#26-ai-2-status-2026-12-10) for AI-2, [§27](#27-distribution-status-2026-12-11) for the `.vsix` and [§28](#28-marketplace-prep-2026-12-11) for the Marketplace prep.
 >
+> **How everything is implemented (architecture, data formats, conventions, tooling, lessons): `KB.md`.** Read it first in a new session.
+>
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
 ---
