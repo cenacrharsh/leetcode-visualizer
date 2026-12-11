@@ -95,7 +95,20 @@ export type Scope = 'step' | 'iteration' | 'call';
 export type AiRequest =
   | { kind: 'ask'; question: string; code: string; input?: string; caseIdx?: number; step?: number; expected?: string }
   | { kind: 'narrate'; scope: Scope; caseIdx: number; step: number; expected?: string }
-  | { kind: 'explain'; caseIdx: number; expected?: string };
+  | { kind: 'explain'; caseIdx: number; expected?: string }
+  | { kind: 'bug'; caseIdx: number; expected?: string };
+
+/**
+ * "Find my bug" (§7.2 feature 3), revealed one level at a time: the location (step, line, variable), why, a hint.
+ * `step` is 1-based, as the panel shows it; null when no step of the run is on `line`.
+ */
+export interface BugReport {
+  step: number | null;
+  line: number;
+  variable: string;
+  why: string;
+  hint: string;
+}
 
 export type ToExtension =
   | { type: 'run'; code: string; input: string }
@@ -108,5 +121,7 @@ export type ToWebview =
   | { type: 'running' }
   | { type: 'aiStatus'; hasKey: boolean; model: string } // never the key itself
   | { type: 'aiDelta'; id: number; text: string } // reply text that passed the spoiler guard
+  | { type: 'aiProgress'; id: number; text: string } // what a multi-step request is doing ("Zooming in on steps 120–170…")
+  | { type: 'aiBug'; id: number; report: BugReport }
   | { type: 'aiDone'; id: number; model: string; inputTokens?: number; outputTokens?: number; cost?: number; stop?: string; hidden: number }
   | { type: 'aiError'; id: number; message: string; needsKey?: boolean };

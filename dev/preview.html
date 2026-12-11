@@ -35,6 +35,15 @@
           const steps = data.result.cases[m.req.caseIdx ?? 0]?.steps ?? [];
           const at = (i) => `[step ${i + 1}] line ${steps[i]?.line}`;
           const s = m.req.step ?? 0;
+          if (m.req.kind === 'bug') {
+            const last = steps.length - 1;
+            setTimeout(() => window.postMessage({ type: 'aiProgress', id: m.id, text: `Reading the whole run (${steps.length} steps)…` }, '*'), 30);
+            setTimeout(() => window.postMessage({ type: 'aiBug', id: m.id, report: { step: last + 1, line: steps[last].line, variable: 'i',
+              why: `At [step ${last + 1}] \`i\` is 3, but \`nums\` only has indexes 0 to 2, so reading \`nums[i]\` goes past the end.`,
+              hint: 'Compare the loop condition with the last valid index of the array.' } }, '*'), 200);
+            setTimeout(() => window.postMessage({ type: 'aiDone', id: m.id, model: 'claude-opus-5-5', inputTokens: 700, outputTokens: 420, cost: 0.0112, hidden: 0 }, '*'), 260);
+            return;
+          }
           const reply =
             m.req.kind === 'narrate'
               ? `${at(s)}: the loop checks its condition again.\n${at(s + 1)}: \`mid\` is worked out from \`lo\` and \`hi\`.\n${at(s + 2)}: the value at \`mid\` is compared with \`target\`.\nThis iteration narrowed the search to one side of \`mid\`.`
@@ -66,9 +75,16 @@
     }
     // ?table: switch the right pane to the dry-run table
     if (params.has('table')) setTimeout(() => [...document.querySelectorAll('.view-tabs button')].find((b) => b.textContent.includes('table'))?.click(), 500);
-    // ?narrate=step|iteration|call: click that narrate button; ?explain: click "Explain with Claude" (canned replies)
-    if (params.has('narrate') || params.has('explain')) {
+    // ?narrate=step|iteration|call: click that narrate button; ?explain: click "Explain with Claude"; ?bug=N: "Find my bug",
+    // then reveal N levels (canned replies)
+    if (params.has('narrate') || params.has('explain') || params.has('bug')) {
       setTimeout(() => {
+        if (params.has('bug')) {
+          document.querySelector('button.bug-button')?.click();
+          for (let l = 2; l <= Number(params.get('bug') || 1); l++)
+            setTimeout(() => [...document.querySelectorAll('.bug-card button')].find((b) => /Why|Hint/.test(b.textContent))?.click(), 300 + 50 * l);
+          return;
+        }
         const button = params.has('explain')
           ? document.querySelector('button.explain')
           : [...document.querySelectorAll('.ai-narrate button')].find((b) => b.textContent.includes(params.get('narrate')));

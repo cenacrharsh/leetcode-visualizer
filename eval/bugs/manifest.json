@@ -1,0 +1,87 @@
+[
+  {
+    "file": "01-sum-off-by-one.cpp",
+    "bugLines": [
+      7
+    ],
+    "bug": "crash: the loop runs one past the end"
+  },
+  {
+    "file": "02-binary-search-stuck.cpp",
+    "bugLines": [
+      10
+    ],
+    "bug": "infinite loop: lo = mid never moves past mid"
+  },
+  {
+    "file": "03-two-sum-same-index.cpp",
+    "bugLines": [
+      8,
+      10
+    ],
+    "bug": "inserts nums[i] before looking for its complement, so it pairs i with itself"
+  },
+  {
+    "file": "04-longest-substring-shrink.cpp",
+    "bugLines": [
+      9
+    ],
+    "bug": "the window start can move backwards (no max with l)"
+  },
+  {
+    "file": "05-climbing-stairs-base.cpp",
+    "bugLines": [
+      9
+    ],
+    "bug": "wrong base case: dp[2] should be 2"
+  },
+  {
+    "file": "06-reverse-list-lost-next.cpp",
+    "bugLines": [
+      11
+    ],
+    "bug": "moves to curr->next after relinking it, so it walks backwards"
+  },
+  {
+    "file": "07-max-subarray-init.cpp",
+    "bugLines": [
+      6
+    ],
+    "bug": "best starts at 0, so an all-negative array returns 0"
+  },
+  {
+    "file": "08-valid-parentheses-end.cpp",
+    "bugLines": [
+      16
+    ],
+    "bug": "ignores unclosed brackets left on the stack"
+  },
+  {
+    "file": "09-merge-lists-typo.cpp",
+    "bugLines": [
+      18
+    ],
+    "bug": "attaches list1 for the leftover even when list1 is empty"
+  },
+  {
+    "file": "10-stock-profit-overwrite.cpp",
+    "bugLines": [
+      9
+    ],
+    "bug": "overwrites the best profit instead of keeping the max (long run: bisecting)"
+  },
+  {
+    "file": "11-house-robber-base.cpp",
+    "bugLines": [
+      10
+    ],
+    "bug": "dp[1] should be the better of the first two houses"
+  },
+  {
+    "file": "12-islands-bounds.cpp",
+    "bugLines": [
+      16
+    ],
+    "bug": "crash: the bounds check lets r reach grid.size()"
+  }
+]

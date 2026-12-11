@@ -4,7 +4,8 @@
 // - The last run is kept here, so the panel asks about "case 2, step 41" and the trace slicer builds the prompt.
 // - Replies stream to the panel through the spoiler guard (src/claude.ts), so code never reaches it.
 import * as vscode from 'vscode';
-import { DEFAULT_MODEL, describeError, streamClaude } from './claude';
+import { findBug } from './bugFinder';
+import { DEFAULT_MODEL, describeError, streamClaude, type ClaudeResult } from './claude';
 import { askPrompt, explainPrompt, narratePrompt, type Prompt } from './prompts';
 import { scopeRange } from './slicer';
 import type { AiRequest, RunResult, ToWebview } from './types';
@@ -55,7 +56,7 @@ export function cancel(id: number) {
 class NoContext extends Error {}
 
 /** The prompt for a request, built from the last run. */
-function promptFor(req: AiRequest): Prompt {
+function promptFor(req: Exclude<AiRequest, { kind: 'bug' }>): Prompt {
   if (req.kind === 'ask') {
     // the run only counts if it is of the code the panel shows now
     const c = lastRun?.code === req.code && req.caseIdx !== undefined ? lastRun.result.cases[req.caseIdx] : undefined;
@@ -75,6 +76,38 @@ function promptFor(req: AiRequest): Prompt {
   return narratePrompt(lastRun.code, c, req.expected, range);
 }
 
+/** Find my bug: progress while it works, then the report, then the summed cost of its requests. */
+async function bugRequest(
+  id: number,
+  req: Extract<AiRequest, { kind: 'bug' }>,
+  ask: { apiKey?: string; model: string; maxTokens: number },
+  post: (m: ToWebview) => void,
+): Promise<void> {
+  const c = lastRun?.result.cases[req.caseIdx];
+  if (!lastRun || !c) throw new NoContext('Run the code first.');
+  const res = await findBug({
+    ...ask,
+    code: lastRun.code,
+    c,
+    expected: req.expected,
+    onProgress: (text) => post({ type: 'aiProgress', id, text }),
+    onStart: (abort) => running.set(id, abort),
+  });
+  if (res.report) post({ type: 'aiBug', id, report: res.report });
+  else if (res.calls.at(-1)?.stop !== 'stopped') throw new NoContext(res.problem ?? 'No answer.');
+  const sum = (f: (r: ClaudeResult) => number | undefined) => res.calls.reduce((t, r) => t + (f(r) ?? 0), 0);
+  post({
+    type: 'aiDone',
+    id,
+    model: res.calls.at(-1)?.model ?? ask.model,
+    inputTokens: sum((r) => r.inputTokens),
+    outputTokens: sum((r) => r.outputTokens),
+    cost: res.calls.every((r) => r.cost !== undefined) ? sum((r) => r.cost) : undefined,
+    stop: res.calls.find((r) => r.stop)?.stop,
+    hidden: sum((r) => r.hidden),
+  });
+}
+
 /** Streams one answer to the panel. */
 export async function handleAiRequest(id: number, req: AiRequest, secrets: vscode.SecretStorage, post: (m: ToWebview) => void): Promise<void> {
   const config = vscode.workspace.getConfiguration('leetcodeViz.ai');
@@ -84,10 +117,12 @@ export async function handleAiRequest(id: number, req: AiRequest, secrets: vscod
     post({ type: 'aiError', id, message: 'No Anthropic API key yet.', needsKey: true });
     return;
   }
+  const maxTokens = config.get<number>('maxTokens', 8000);
   try {
+    if (req.kind === 'bug') return await bugRequest(id, req, { apiKey, model, maxTokens }, post);
     const prompt = promptFor(req);
     const result = await streamClaude(
-      { apiKey, model, maxTokens: config.get<number>('maxTokens', 8000), ...prompt, onText: (text) => post({ type: 'aiDelta', id, text }) },
+      { apiKey, model, maxTokens, ...prompt, onText: (text) => post({ type: 'aiDelta', id, text }) },
       (abort) => running.set(id, abort),
     );
     post({ type: 'aiDone', id, ...result });

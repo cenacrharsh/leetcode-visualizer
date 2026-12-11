@@ -271,21 +271,39 @@ function timelines(steps: TraceStep[], from: number, to: number, frameId: number
   return [...seen].map(([n, vals]) => `  ${n}: ${vals.length > 12 ? [...vals.slice(0, 6), '…', ...vals.slice(-4)].join(' → ') : vals.join(' → ')}`);
 }
 
-const MAX_ENTRIES = 80; // longer scopes: the first 45 and the last 30, plus value timelines
+const MAX_ENTRIES = 80; // longer scopes keep their start and end (45 + 30 of 80), plus value timelines
 
-/** The step log of a range, shortened in the middle when it's long. */
-export function stepLog(steps: TraceStep[], from: number, to: number): string {
+/** The step log of a range, shortened in the middle when it's longer than `max` entries. */
+export function stepLog(steps: TraceStep[], from: number, to: number, max = MAX_ENTRIES): string {
   const count = to - from + 1;
   const idx = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, k) => a + k);
-  if (count <= MAX_ENTRIES) return idx(from, to).map((i) => stepEntry(steps, i)).join('\n');
-  const head = idx(from, from + 44);
-  const tail = idx(to - 29, to);
+  if (count <= max) return idx(from, to).map((i) => stepEntry(steps, i)).join('\n');
+  const headN = Math.round(max * 0.56);
+  const tailN = max - headN - 5;
   return [
-    ...head.map((i) => stepEntry(steps, i)),
-    `… steps ${from + 46}–${to - 29} omitted (${count - 75} steps). Values of the simple variables over the whole range:`,
+    ...idx(from, from + headN - 1).map((i) => stepEntry(steps, i)),
+    `… steps ${from + headN + 1}–${to - tailN + 1} omitted (${count - headN - tailN} steps). Values of the simple variables over the whole range:`,
     ...timelines(steps, from, to, innermost(steps[from])?.id),
-    ...tail.map((i) => stepEntry(steps, i)),
+    ...idx(to - tailN + 1, to).map((i) => stepEntry(steps, i)),
   ].join('\n');
+}
+
+/**
+ * A long run at a glance (for bisecting): evenly spaced steps, each with its line, the call chain and the
+ * innermost call's variables, plus each simple variable's values over the whole run.
+ */
+export function checkpoints(steps: TraceStep[], count = 40): string {
+  const n = steps.length;
+  const picks = [...new Set(Array.from({ length: Math.min(count, n) }, (_, k) => Math.round((k * (n - 1)) / Math.max(1, Math.min(count, n) - 1))))];
+  const entry = (i: number) => {
+    const s = steps[i];
+    const vars = [...varsOf(innermost(s)).values()].slice(0, 10).map((v) => {
+      const text = fmt(v.v, s.heap);
+      return `${v.n}=${text.length > 40 ? text.slice(0, 39) + '…' : text}`;
+    });
+    return `[step ${i + 1}] line ${s.line} · in ${s.stack.map((f) => f.fn).join(' > ')} · ${vars.join(', ') || '(no variables yet)'}`;
+  };
+  return [...picks.map(entry), 'Values of the simple variables of the first call over the whole run:', ...timelines(steps, 0, n - 1, innermost(steps[0])?.id)].join('\n');
 }
 
 // ---------------------------------------------------------------------------

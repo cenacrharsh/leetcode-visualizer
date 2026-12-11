@@ -199,7 +199,10 @@ function App() {
     setPlaying(false);
     setEditing(false);
   };
-  const viewing = run && current && total > 0 && !editing ? { caseIdx, step: idx, steps: current.steps, loops: run.loops, expected: exp[caseIdx] } : undefined;
+  const viewing =
+    run && current && total > 0 && !editing
+      ? { caseIdx, step: idx, steps: current.steps, loops: run.loops, expected: exp[caseIdx], failing: ['fail', 'error'].includes(verdict(current, exp[caseIdx])) }
+      : undefined;
   const error = run?.error ?? current?.error;
   const canExplain = !!error && ['compile', 'runtime', 'timeout'].includes(error.kind);
 

@@ -77,7 +77,8 @@
     "typecheck": "tsc -p .",
     "try": "node esbuild.mjs && node dist/try.js",
     "guard-check": "node esbuild.mjs && node dist/guard-check.js",
-    "narrate-check": "node esbuild.mjs && node dist/narrate-check.js"
+    "narrate-check": "node esbuild.mjs && node dist/narrate-check.js",
+    "bug-eval": "node esbuild.mjs && node dist/bug-eval.js"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

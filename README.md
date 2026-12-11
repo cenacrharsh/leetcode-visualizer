@@ -94,6 +94,7 @@ The footer has an **Ask Claude** box. Claude acts as a **tutor**: it explains wi
 
 - **Narrate: this step / this iteration / this call**: a dry run in words, one line per step, like you'd do on paper ("[step 4] line 9: nums[2] is 3, less than the target, so…"). Hover a button to see which steps it covers.
 - **Explain with Claude** (on a compile error, crash or time limit): what went wrong, on which of your lines, and how the run got there.
+- **🐞 Find my bug** (when a test case fails): first only **where** (the step, line and variable; the timeline jumps there), then **Why?** (what the state is vs what it should be), then a **Hint toward the fix** in words, one click at a time. Long runs are read in two passes: checkpoints first, then the suspicious range step by step.
 - **Ask**: any question about your code or the step you're on ("why does `hi` never move?"). Claude sees the state at the current step and the steps just before it.
 
 Every `[step N]` in an answer is a link: click it to jump there.
@@ -112,6 +113,7 @@ Settings: `leetcodeViz.ai.model` (Claude Opus 5.5 by default; Sonnet 5.5, Haiku 
 | `npm run typecheck` | TypeScript check |
 | `npm run try` | Run every `samples/*.cpp` through the full pipeline and check the results |
 | `npm run guard-check` | Feed planted replies with code through the spoiler guard (whole, char by char, random chunks) |
+| `npm run bug-eval` | The Find-my-bug eval: 12 deliberately buggy solutions in `eval/bugs/` (no API call: their failures and prompt sizes). `-- --live` asks Claude and scores how often it names the bug's line (target 70%); `VIZ_MODEL=…` to compare models |
 | `npm run narrate-check` | Build the narration prompts for the Phase 1 samples (no API call). `-- --live` asks Claude (needs `ANTHROPIC_API_KEY`, billed) and checks that every `[step N] line L` exists in the narrated scope |
 | `node dist/try.js --dump samples/07-binary-search.cpp` then open `dev/preview.html?autorun&step=5&speed=off` | Preview the panel in a browser with a recorded run (`speed=off` for screenshots) |
 
@@ -127,4 +129,4 @@ pasted code ──tree-sitter──▶ instrumented code (+ generated main) ─�
 - `cpp/viz.hpp` keeps the live call stack and writes one JSON line per step (flushed, so a crash keeps everything up to the crash). C++17 has no reflection, so the instrumenter also adds a `viz_fields()` method to each of your structs (on the closing brace's line) that lists its fields for printing.
 - `src/runner.ts` compiles with `-std=c++17` and libc++ hardening (out-of-bounds `[]` becomes a clear error), runs with a step cap and a timeout, and reads the trace.
 - `webview/index.tsx` is the React + SVG panel.
-- `src/slicer.ts` turns the recorded trace into a short prompt (a step scope, the state at its start, one line per step with what changed and what was read); `src/prompts.ts` has what Claude is asked; `src/claude.ts` streams a reply with the official `@anthropic-ai/sdk` through `src/spoilerGuard.ts`, which filters code out before it reaches the panel; `src/ai.ts` is the VS Code side (the key in SecretStorage, the last run).
+- `src/slicer.ts` turns the recorded trace into a short prompt (a step scope, the state at its start, one line per step with what changed and what was read); `src/prompts.ts` has what Claude is asked; `src/claude.ts` streams a reply with the official `@anthropic-ai/sdk` through `src/spoilerGuard.ts`, which filters code out before it reaches the panel; `src/bugFinder.ts` is Find my bug (bisecting, structured answers checked against the trace); `src/ai.ts` is the VS Code side (the key in SecretStorage, the last run).

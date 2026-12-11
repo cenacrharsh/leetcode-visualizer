@@ -1,6 +1,6 @@
 # LeetCode Visualizer: VS Code Extension (Brainstorm)
 
-> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing) and AI-1 (narrator + error explainer)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0 and [§25](#25-ai-1-status-2026-12-10) for AI-1.
+> Status: **Phases 0–11 built (the whole visualization track), plus AI-0 (Claude plumbing), AI-1 (narrator + error explainer) and AI-2 (Find my bug)**. See [§12](#12-poc-status-2026-12-08) to [§17](#17-phase-6-status-2026-12-08), [§19](#19-phase-7-status-2026-12-08) for Phase 7 [§20](#20-phase-8-status-2026-12-09) for Phase 8, [§21](#21-phase-9-status-2026-12-09) for Phase 9, [§22](#22-phase-10-status-2026-12-09) for Phase 10 [§23](#23-phase-11-status-2026-12-10) for Phase 11, [§24](#24-ai-0-status-2026-12-10) for AI-0, [§25](#25-ai-1-status-2026-12-10) for AI-1 and [§26](#26-ai-2-status-2026-12-10) for AI-2.
 >
 > **Every known gap and limitation is tracked in [§18 Known gaps backlog](#18-known-gaps-backlog-living-list).** That list is the source of truth when picking up work. It's updated at the end of every phase. All the original open questions are answered (see the [Decision Log](#10-decision-log)). The small remaining questions in [§11](#11-open-questions-) don't block anything and will be settled by trying the tool.
 
@@ -499,7 +499,7 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 ### Open
 | # | Gap | From | Status / plan |
 |---|---|---|---|
-| G1 | No "Find my bug", edge-case generator or hidden reference yet | Plan | 🟡 AI track §9.2 (AI-2, AI-3); AI-0 and AI-1 done |
+| G1 | No edge-case generator or hidden reference yet | Plan | 🟡 AI-3; AI-0 to AI-2 done |
 | G2 | `switch` bodies with declarations, `goto`, and macros are only lightly instrumented | POC | 🔴 open |
 | G3 | Answers accepted "in any order" (Group Anagrams with `unordered_map`, Subsets, Permutations) can show ❌ for a correct answer, because the comparison is exact | P2 | 🔴 open: needs an "any order" toggle or per-problem comparison |
 | G6 | `pair` is shown as two plain cells | P2 | 🔴 open (small) |
@@ -553,11 +553,14 @@ Every limitation found so far, in one place, so nothing depends on chat history.
 | G58 | "Ask Claude" has no memory: each question starts fresh, without the earlier questions and answers. (Since AI-1 it does see the run: the state at the current step and the 5 steps before it.) | AI-0 | 🔴 open |
 | G59 | The cost shown is an estimate from list prices for the four models in the setting; a reply served by a refusal fallback is billed at the fallback model's rates. There's no running total or monthly budget | AI-0 | 🔴 open |
 | G60 | Credentials: a key saved with the command, or `ANTHROPIC_API_KEY` in VS Code's environment. An `ant auth login` profile isn't used | AI-0 | 🔴 open (small) |
-| G61 | The default model (Claude Opus 5.5) was picked without the cost/quality eval §8 planned; nothing has been measured yet | AI-0 | 🟡 AI-2 (buggy-solution eval set) |
+| G61 | The default model (Claude Opus 5.5) was picked without measuring; the eval set exists since AI-2 (`npm run bug-eval -- --live`, `VIZ_MODEL=` to compare models) but hasn't been run: it bills the API | AI-0 | 🟡 run the eval with Harsh's key |
 | G62 | "This iteration" is the innermost loop around the current line, in the current call. A `for` loop's increment (`i++`) has no step of its own, so its change shows on the body's last step; a do-while's passes are split at its condition line | AI-1 | 🔴 open (small) |
-| G63 | Scopes over 80 steps are shortened in the middle (the first 45 and last 30 steps, plus each simple variable's values over the range). "This call" on a deep recursion loses the middle; there's no bisecting yet | AI-1 | 🟡 AI-2 (bisecting slicer) |
+| G63 | Narration scopes over 80 steps are shortened in the middle (the first 45 and last 30 steps, plus each simple variable's values over the range): "this call" on a deep recursion loses the middle. (Find my bug bisects since AI-2; narration doesn't) | AI-1 | 🔴 open |
 | G64 | Every `[step N]` that exists in the case becomes a link; a narration citing a step outside its scope, or the wrong line, isn't flagged in the panel (only `npm run narrate-check -- --live` checks that) | AI-1 | 🔴 open |
 | G65 | Compile errors are explained from clang's text, cut at 6000 characters. Clang quotes the instrumented source, so `viz::` calls show up in it; the prompt tells Claude to ignore them | AI-1 | 🔴 open (small) |
+| G67 | Find my bug names one line. When a bug is two lines together (Two Sum inserting into `seen` before looking up the complement), it picks one; the eval counts any of the bug's lines | AI-2 | 🔴 open |
+| G68 | Bisecting picks one range from 40 evenly spaced checkpoints, with no second round: a bug whose effect shows only between checkpoints, or far from where it starts, can be missed | AI-2 | 🔴 open: a second zoom round when the detailed range shows nothing wrong |
+| G69 | The eval set is small (12 bugs, one test case each) and scores only the line; the why / hint are read by eye. Accuracy hasn't been measured yet (it bills the API) | AI-2 | 🔴 open: grow the set, grade why / hint |
 | G66 | Dry-run table: only the current call's own steps (a callee's steps aren't rows; switch to a step inside it to see its table). Arrays longer than 16, grids, maps and containers stay one shortened column (full value on hover); up to 400 rows around the current one are shown | Table | 🔴 open |
 
 ### Resolved
@@ -769,6 +772,42 @@ Every limitation found so far, in one place, so nothing depends on chat history.
   - **Columns:** one per variable of the current call. Variables that never change across the rows move to one "unchanged" line. Short arrays (up to 16 cells) that change get a column per changing cell (`dp[3]`), and simple variables come first, as on paper.
   - **Rows:** every step of the call, or one per pass of a loop (the state each time its header is reached). The default is passes of the loop around the current line.
   - **Highlights:** values that changed since the row above are highlighted, the current row is marked and kept in view, and clicking a row jumps to its step. New gap G66.
+
+## 26. AI-2 status (2026-12-10)
+
+**Built:** Find my bug, tiered (§7.2 feature 3, decision #16), with a bisecting slicer and the buggy-solution eval set (§9.2).
+
+- **Button:** 🐞 **Find my bug** next to the narrate buttons, when the current case fails: wrong output against the expected one, a crash, a timeout, or the step cap.
+- **Answer:** one structured answer (`output_config.format` JSON schema `{step, line, variable, why, hint}`: no field for code), revealed **one click at a time**:
+  - **📍 Location:** step, line and variable. The timeline jumps to the step as soon as it arrives.
+  - **Why?** The state at that point vs what it should be, with step links.
+  - **Hint toward the fix:** a nudge in words.
+- **Checked against the trace:** the step must be on the line it names; otherwise it's moved to the nearest step on that line, or dropped when the line never ran. The why, hint and variable go through the spoiler guard.
+- **Bisecting** (`src/bugFinder.ts`):
+  - **Short runs** (up to 150 steps): one request with the whole step log.
+  - **Long runs:** request 1 sees 40 evenly spaced checkpoints (the line, the call chain and the variables at each, plus each simple variable's values over the run) and picks a range of up to 60 steps. Request 2 gets that range step by step, plus the final state.
+  - **Progress lines** show what it's doing ("Zooming in on steps 120–170: …").
+  - **Cost:** the panel's cost line sums both requests, and each stays under the per-request cap.
+- **Slicer additions:** `checkpoints()`, and `stepLog` takes its own length limit.
+- **Eval set** (`eval/bugs/`, 12 deliberately buggy solutions; `manifest.json` has each one's bug lines and a description, kept out of the code Claude sees):
+  - **Crashes:** sum off by one; Number of Islands bounds.
+  - **Infinite loop** (step cap): binary search with `lo = mid`.
+  - **Wrong answers:**
+    - Two Sum, inserting before the lookup
+    - Longest Substring, the window start moving back
+    - Climbing Stairs, wrong base case
+    - Reverse List, losing `next`
+    - Max Subarray, `best = 0`
+    - Valid Parentheses, ignoring a non-empty stack
+    - Merge Two Lists, a leftover typo
+    - Stock Profit, overwriting the best
+    - House Robber, base case
+
+  Two of them have long runs, so they take the bisecting path.
+- **`npm run bug-eval`:** without an API call, it shows each bug's failure, its path and prompt sizes (about 700–1,600 tokens). With `-- --live` it asks Claude, scores a **hit** when the reported line is one of the bug's lines (target **70%**, decision #27), prints each why / hint to read, counts any code the guard removed, and sums the cost. `VIZ_MODEL=` compares models (G61).
+- **Panel** checked in the browser preview with a canned report (location, then why, then hint; the jump on arrival).
+- **Not run yet:** the live eval, because it bills the API. That's the accuracy number for decision #27.
+- **Backlog:** G1, G61 and G63 updated. New gaps G67–G69.
 
 ## Q&A notes
 

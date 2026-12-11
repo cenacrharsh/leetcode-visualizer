@@ -32,6 +32,56 @@ export interface ClaudeResult {
   hidden: number; // code blocks the guard removed
 }
 
+/** One request whose answer must follow a JSON schema (structured outputs); returns the parsed object. */
+export async function jsonClaude<T>(
+  req: Omit<ClaudeRequest, 'onText'> & { schema: Record<string, unknown> },
+  onStart?: (abort: () => void) => void,
+): Promise<{ value?: T; result: ClaudeResult }> {
+  const client = new Anthropic(req.apiKey ? { apiKey: req.apiKey } : {});
+  const stream = client.beta.messages.stream({
+    model: req.model,
+    max_tokens: req.maxTokens,
+    system: req.system,
+    messages: [{ role: 'user', content: req.user }],
+    output_config: { format: { type: 'json_schema', schema: req.schema } },
+    ...(WITH_FALLBACKS.has(req.model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+  });
+  onStart?.(() => stream.abort());
+  let msg;
+  try {
+    msg = await stream.finalMessage();
+  } catch (e) {
+    if (e instanceof Anthropic.APIUserAbortError) return { result: { model: req.model, stop: 'stopped', hidden: 0 } };
+    throw e;
+  }
+  const result = usageOf(msg, req);
+  if (msg.stop_reason !== 'end_turn') return { result };
+  const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
+  try {
+    return { value: JSON.parse(text) as T, result };
+  } catch {
+    return { result: { ...result, stop: 'the answer was not valid JSON' } };
+  }
+}
+
+function usageOf(msg: Anthropic.Beta.BetaMessage, req: { model: string; maxTokens: number }): ClaudeResult {
+  const price = PRICES[req.model];
+  const { input_tokens: inputTokens, output_tokens: outputTokens } = msg.usage;
+  return {
+    model: msg.model,
+    inputTokens,
+    outputTokens,
+    cost: price ? (inputTokens * price[0] + outputTokens * price[1]) / 1e6 : undefined,
+    stop:
+      msg.stop_reason === 'max_tokens'
+        ? `cut off at the ${req.maxTokens}-token cap (setting leetcodeViz.ai.maxTokens)`
+        : msg.stop_reason === 'refusal'
+          ? 'Claude declined to answer this one'
+          : undefined,
+    hidden: 0,
+  };
+}
+
 /** Plain words for an API failure. */
 export function describeError(e: unknown, model: string): { message: string; needsKey: boolean } {
   const m = (message: string, needsKey = false) => ({ message, needsKey });
@@ -75,19 +125,5 @@ export async function streamClaude(req: ClaudeRequest, onStart?: (abort: () => v
   const tail = guard.flush();
   if (tail) req.onText(tail);
   const msg = await stream.finalMessage();
-  const price = PRICES[req.model];
-  const { input_tokens: inputTokens, output_tokens: outputTokens } = msg.usage;
-  return {
-    model: msg.model,
-    inputTokens,
-    outputTokens,
-    cost: price ? (inputTokens * price[0] + outputTokens * price[1]) / 1e6 : undefined,
-    stop:
-      msg.stop_reason === 'max_tokens'
-        ? `cut off at the ${req.maxTokens}-token cap (setting leetcodeViz.ai.maxTokens)`
-        : msg.stop_reason === 'refusal'
-          ? 'Claude declined to answer this one'
-          : undefined,
-    hidden: guard.hiddenBlocks,
-  };
+  return { ...usageOf(msg, req), hidden: guard.hiddenBlocks };
 }

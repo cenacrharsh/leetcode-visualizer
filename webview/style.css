@@ -291,6 +291,10 @@ button.small { padding: 1px 8px; font-size: 11px; }
 .ai-title { margin-bottom: 2px; }
 button.step-link { background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .error-box button.explain { margin-left: 8px; }
+button.bug-button { margin-left: 8px; }
+.bug-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); padding: 4px 10px; margin: 4px 0; }
+.bug-card code { font-family: var(--vscode-editor-font-family, monospace); background: var(--cell-bg); padding: 0 4px; border-radius: 3px; }
+.bug-level { line-height: 1.45; }
 /* ---------- test cases / controls / output ---------- */
 .cases { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 button.case.selected { border-color: var(--accent); background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
